@@ -16,7 +16,13 @@ type Category struct {
 
 // GetCategories fetches all categories
 func GetCategories(w http.ResponseWriter, r *http.Request) {
-	rows, err := database.DB.Query("SELECT id, name FROM categories")
+	rows, err := database.DB.Query(`
+		SELECT id, name
+		FROM categories
+		ORDER BY
+			CASE WHEN lower(name) = 'general' THEN 0 ELSE 1 END,
+			name COLLATE NOCASE
+	`)
 	if err != nil {
 		http.Error(w, `{"error":"Database error"}`, http.StatusInternalServerError)
 		return

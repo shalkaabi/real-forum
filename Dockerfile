@@ -33,3 +33,6 @@ COPY frontend ./frontend
 EXPOSE 8080
 
 CMD ["./forum-server"]
+
+# docker build -t name .
+# docker run -p 8080:8080 name

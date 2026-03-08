@@ -3,6 +3,7 @@ let currentUser = null;
 let posts = [];
 let categories = [];
 let currentPost = null;
+let selectedFeedCategory = "all";
 
 // WebSocket connection for real-time chat
 let ws = null;
@@ -142,6 +143,15 @@ async function renderForum() {
       </nav>
     </header>
     <main class="layout">
+      <aside class="panel category-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Categories</h2>
+            <div class="muted">Filter community posts</div>
+          </div>
+        </div>
+        <div id="categoryFilters" class="category-filters"></div>
+      </aside>
       <section class="panel">
         <div class="panel-header">
           <div>
@@ -182,6 +192,8 @@ async function renderForum() {
       </aside>
     </main>
   `;
+
+  renderCategoryFilters();
   
   await loadPosts();
   renderFeed();
@@ -275,7 +287,16 @@ async function logout() {
 async function loadCategories() {
   const result = await apiRequest("/categories", "GET");
   if (result.ok && result.data) {
-    categories = result.data;
+    categories = Array.isArray(result.data) ? [...result.data] : [];
+
+    const generalIndex = categories.findIndex(
+      (c) => c && typeof c.name === "string" && c.name.trim().toLowerCase() === "general"
+    );
+
+    if (generalIndex > 0) {
+      const [generalCategory] = categories.splice(generalIndex, 1);
+      categories.unshift(generalCategory);
+    }
   }
 }
 
@@ -336,14 +357,19 @@ async function deletePost(postId) {
 
 function renderFeed() {
   const feed = document.getElementById("feed");
-  if (!posts || posts.length === 0) {
+  if (!feed) return;
+
+  const filteredPosts = getFilteredPosts();
+
+  if (!filteredPosts || filteredPosts.length === 0) {
+    const categoryLabel = selectedFeedCategory === "all" ? "all categories" : selectedFeedCategory;
     feed.innerHTML = `
-      <div class="empty">No posts yet. Start the conversation with your first post.</div>
+      <div class="empty">No posts found for ${escapeHtml(categoryLabel)}.</div>
     `;
     return;
   }
   
-  feed.innerHTML = posts.map((p) => `
+  feed.innerHTML = filteredPosts.map((p) => `
     <div class="card post-card">
       <div class="post-head">
         <span class="chip">${p.categories ? p.categories.join(", ") : "General"}</span>
@@ -357,6 +383,46 @@ function renderFeed() {
       </div>
     </div>
   `).join("");
+}
+
+function getFilteredPosts() {
+  if (!Array.isArray(posts)) return [];
+  if (selectedFeedCategory === "all") return posts;
+
+  const selected = selectedFeedCategory.toLowerCase();
+  return posts.filter((post) => {
+    if (!Array.isArray(post.categories) || post.categories.length === 0) {
+      return selected === "general";
+    }
+    return post.categories.some((cat) => (cat || "").toLowerCase() === selected);
+  });
+}
+
+function renderCategoryFilters() {
+  const container = document.getElementById("categoryFilters");
+  if (!container) return;
+
+  const options = [
+    { key: "all", label: "All Categories" },
+    ...categories.map((c) => ({ key: c.name, label: c.name })),
+  ];
+
+  container.innerHTML = options
+    .map((opt) => {
+      const active = selectedFeedCategory.toLowerCase() === opt.key.toLowerCase();
+      return `
+        <button class="category-filter-btn ${active ? "active" : ""}" onclick='setFeedCategory(${JSON.stringify(opt.key)})'>
+          ${escapeHtml(opt.label)}
+        </button>
+      `;
+    })
+    .join("");
+}
+
+function setFeedCategory(categoryName) {
+  selectedFeedCategory = (categoryName || "all").toLowerCase();
+  renderCategoryFilters();
+  renderFeed();
 }
 
 async function viewPost(postId) {
