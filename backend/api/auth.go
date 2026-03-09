@@ -85,6 +85,18 @@ func RegisterUser(input RegisterInput) error {
 		return errors.New("password must be at least 8 characters and include uppercase, lowercase, number, and special character")
 	}
 
+	if input.Gender != "" {
+		gender := strings.ToLower(strings.TrimSpace(input.Gender))
+		if gender != "male" && gender != "female" {
+			return errors.New("gender must be Male or Female")
+		}
+		if gender == "male" {
+			input.Gender = "Male"
+		} else {
+			input.Gender = "Female"
+		}
+	}
+
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return errors.New("failed to hash password")

@@ -20,7 +20,13 @@ func main() {
 
 	// Serve static files (frontend)
 	fs := http.FileServer(http.Dir("./frontend"))
-	http.Handle("/", fs)
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// Prevent stale frontend assets after rebuilds/redeploys.
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		fs.ServeHTTP(w, r)
+	})
 
 	// Serve avatars
 	http.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./backend/uploads"))))

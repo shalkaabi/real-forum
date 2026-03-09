@@ -1,0 +1,12 @@
+services:
+  forum:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: real-time-forum
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./backend/database:/app/backend/database
+      - ./backend/uploads:/app/backend/uploads
+    restart: unless-stopped

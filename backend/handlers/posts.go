@@ -158,6 +158,13 @@ func DeletePostHandler(w http.ResponseWriter, r *http.Request) {
 
 	postID := r.URL.Query().Get("post_id")
 	if postID == "" {
+		pathPostID := strings.TrimPrefix(r.URL.Path, "/posts/")
+		pathPostID = strings.Trim(pathPostID, "/")
+		if pathPostID != "" && pathPostID != r.URL.Path {
+			postID = pathPostID
+		}
+	}
+	if postID == "" {
 		http.Error(w, `{"error":"post_id query parameter required"}`, http.StatusBadRequest)
 		return
 	}

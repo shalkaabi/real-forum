@@ -4,6 +4,10 @@ let posts = [];
 let categories = [];
 let currentPost = null;
 let selectedFeedCategory = "all";
+let isCategoryPanelOpen = false;
+let isMessagesPanelOpen = false;
+let postsRefreshTimer = null;
+let categoriesRefreshTimer = null;
 
 // WebSocket connection for real-time chat
 let ws = null;
@@ -14,6 +18,8 @@ let chatOffsets = {};
 let chatHasMore = {};
 let chatLoading = {};
 let chatUsersRefreshTimer = null;
+let typingTimeouts = {};
+let typingThrottleUntil = 0;
 
 // API helper functions
 async function apiRequest(endpoint, method = "GET", body = null) {
@@ -51,9 +57,8 @@ function renderLogin() {
     <div class="auth-page">
       <div class="auth-card">
         <div class="brand">
-          <div class="logo">PB</div>
           <div>
-            <div class="brand-title">Pulseboard Forum</div>
+            <div class="brand-title forum-word">Forum</div>
             <div class="brand-sub">Connect, discuss, and share ideas.</div>
           </div>
         </div>
@@ -78,9 +83,8 @@ function renderRegister() {
     <div class="auth-page">
       <div class="auth-card">
         <div class="brand">
-          <div class="logo">PB</div>
           <div>
-            <div class="brand-title">Pulseboard Forum</div>
+            <div class="brand-title forum-word">Forum</div>
             <div class="brand-sub">Create your professional profile.</div>
           </div>
         </div>
@@ -99,7 +103,6 @@ function renderRegister() {
             <option value="">Select...</option>
             <option value="Male">Male</option>
             <option value="Female">Female</option>
-            <option value="Other">Other</option>
           </select>
         </div>
         <div class="field">
@@ -128,13 +131,15 @@ function renderRegister() {
 async function renderForum() {
   // Fetch categories first
   await loadCategories();
+  const layoutClasses = ["layout"];
+  if (!isCategoryPanelOpen) layoutClasses.push("categories-collapsed");
+  if (!isMessagesPanelOpen) layoutClasses.push("messages-collapsed");
   
   app.innerHTML = `
     <header class="topbar">
       <nav class="nav">
         <div class="brand-inline">
-          <div class="logo">PB</div>
-          <span>Pulseboard Forum</span>
+          <span class="forum-word">Forum</span>
         </div>
         <div class="nav-actions">
           <div class="user-chip">Welcome, ${currentUser.nickname}</div>
@@ -142,48 +147,70 @@ async function renderForum() {
         </div>
       </nav>
     </header>
-    <main class="layout">
-      <aside class="panel category-panel">
+    <main id="forumLayout" class="${layoutClasses.join(" ")}">
+      <aside id="categoryPanel" class="panel category-panel-wrap ${isCategoryPanelOpen ? "" : "collapsed"}">
         <div class="panel-header">
           <div>
             <h2>Categories</h2>
             <div class="muted">Filter community posts</div>
           </div>
+          <button
+            class="btn btn-ghost category-toggle-btn"
+            aria-label="${isCategoryPanelOpen ? "Close categories" : "Open categories"}"
+            aria-expanded="${isCategoryPanelOpen ? "true" : "false"}"
+            onclick="toggleCategoryPanel()"
+          >
+            <span class="filter-icon" aria-hidden="true">
+              <span></span>
+              <span></span>
+              <span></span>
+            </span>
+          </button>
         </div>
         <div id="categoryFilters" class="category-filters"></div>
       </aside>
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>Start a Post</h2>
-            <p>Share updates, questions, or ideas with the community.</p>
+      <section class="panel forum-panel">
+        <div class="forum-content">
+          <div class="panel-header">
+            <div>
+              <h2>Start a Post</h2>
+              <p>Share updates, questions, or ideas with the community.</p>
+            </div>
           </div>
-        </div>
-        <div class="composer">
-          <select id="postCategory" class="input">
-            <option value="">Select Category</option>
-            ${categories.map(c => `<option value="${c.name}">${c.name}</option>`).join("")}
-          </select>
-          <input id="postTitle" class="input" placeholder="Post Title">
-          <textarea id="postContent" class="input textarea" placeholder="Write something thoughtful..."></textarea>
-          <div class="composer-actions">
-            <button class="btn btn-primary" onclick="createPost()">Publish</button>
+          <div class="composer">
+            <select id="postCategory" class="input">
+              <option value="">Select Category</option>
+              ${categories.map(c => `<option value="${c.name}">${c.name}</option>`).join("")}
+            </select>
+            <input id="postTitle" class="input" placeholder="Post Title">
+            <textarea id="postContent" class="input textarea" placeholder="Write something thoughtful..."></textarea>
+            <div class="composer-actions">
+              <button class="btn btn-primary" onclick="createPost()">Publish</button>
+            </div>
           </div>
-        </div>
-        <div class="panel-header">
-          <div>
-            <h2>Community Feed</h2>
-            <div class="muted">Latest discussions from your network.</div>
+          <div class="panel-header">
+            <div>
+              <h2>Community Feed</h2>
+              <div class="muted">Latest discussions from your network.</div>
+            </div>
           </div>
+          <div id="feed" class="feed"></div>
         </div>
-        <div id="feed" class="feed"></div>
       </section>
-      <aside class="panel chat-panel">
+      <aside id="messagesPanel" class="panel chat-panel ${isMessagesPanelOpen ? "" : "collapsed"}">
         <div class="panel-header">
           <div>
             <h2>Messages</h2>
             <div class="muted">Private conversations</div>
           </div>
+          <button
+            class="btn btn-ghost messages-toggle-btn"
+            aria-label="${isMessagesPanelOpen ? "Close messages" : "Open messages"}"
+            aria-expanded="${isMessagesPanelOpen ? "true" : "false"}"
+            onclick="toggleMessagesPanel()"
+          >
+            <span class="messages-icon" aria-hidden="true"></span>
+          </button>
         </div>
         <div class="chat-shell">
           <div class="chat-sidebar" id="chatSidebar"></div>
@@ -199,8 +226,11 @@ async function renderForum() {
   renderFeed();
   connectWebSocket();
   await loadChatUsers();
+  stopLiveSync();
   if (chatUsersRefreshTimer) clearInterval(chatUsersRefreshTimer);
-  chatUsersRefreshTimer = setInterval(loadChatUsers, 15000);
+  chatUsersRefreshTimer = setInterval(loadChatUsers, 5000);
+  postsRefreshTimer = setInterval(refreshPostsLive, 4000);
+  categoriesRefreshTimer = setInterval(refreshCategoriesLive, 12000);
 }
 
 // Auth functions
@@ -270,6 +300,7 @@ async function logout() {
     clearInterval(chatUsersRefreshTimer);
     chatUsersRefreshTimer = null;
   }
+  stopLiveSync();
   
   // Clear session
   await apiRequest("/logout", "POST");
@@ -280,7 +311,41 @@ async function logout() {
   chatOffsets = {};
   chatHasMore = {};
   chatLoading = {};
+  Object.values(typingTimeouts).forEach((timer) => clearTimeout(timer));
+  typingTimeouts = {};
+  typingThrottleUntil = 0;
   renderLogin();
+}
+
+function stopLiveSync() {
+  if (postsRefreshTimer) {
+    clearInterval(postsRefreshTimer);
+    postsRefreshTimer = null;
+  }
+  if (categoriesRefreshTimer) {
+    clearInterval(categoriesRefreshTimer);
+    categoriesRefreshTimer = null;
+  }
+}
+
+async function refreshPostsLive() {
+  if (!currentUser) return;
+  const before = JSON.stringify(posts || []);
+  await loadPosts();
+  const after = JSON.stringify(posts || []);
+  if (before !== after && !currentPost) {
+    renderFeed();
+  }
+}
+
+async function refreshCategoriesLive() {
+  if (!currentUser) return;
+  const before = JSON.stringify(categories || []);
+  await loadCategories();
+  const after = JSON.stringify(categories || []);
+  if (before !== after) {
+    renderCategoryFilters();
+  }
 }
 
 // Categories
@@ -345,7 +410,11 @@ async function deletePost(postId) {
     return;
   }
 
-  const result = await apiRequest(`/posts/${postId}`, "DELETE");
+  let result = await apiRequest(`/posts/${encodeURIComponent(postId)}`, "DELETE");
+  if (!result.ok) {
+    // Fallback for handlers that expect query parameter style.
+    result = await apiRequest(`/posts?post_id=${encodeURIComponent(postId)}`, "DELETE");
+  }
   
   if (result.ok) {
     await loadPosts();
@@ -423,6 +492,35 @@ function setFeedCategory(categoryName) {
   selectedFeedCategory = (categoryName || "all").toLowerCase();
   renderCategoryFilters();
   renderFeed();
+}
+
+function updateLayoutVisibility() {
+  const panel = document.getElementById("categoryPanel");
+  const messagesPanel = document.getElementById("messagesPanel");
+  const layout = document.getElementById("forumLayout");
+  const categoryToggleBtn = document.querySelector(".category-toggle-btn");
+  const messagesToggleBtn = document.querySelector(".messages-toggle-btn");
+  if (!panel || !messagesPanel || !layout || !categoryToggleBtn || !messagesToggleBtn) return;
+
+  panel.classList.toggle("collapsed", !isCategoryPanelOpen);
+  messagesPanel.classList.toggle("collapsed", !isMessagesPanelOpen);
+  layout.classList.toggle("categories-collapsed", !isCategoryPanelOpen);
+  layout.classList.toggle("messages-collapsed", !isMessagesPanelOpen);
+
+  categoryToggleBtn.setAttribute("aria-label", isCategoryPanelOpen ? "Close categories" : "Open categories");
+  categoryToggleBtn.setAttribute("aria-expanded", isCategoryPanelOpen ? "true" : "false");
+  messagesToggleBtn.setAttribute("aria-label", isMessagesPanelOpen ? "Close messages" : "Open messages");
+  messagesToggleBtn.setAttribute("aria-expanded", isMessagesPanelOpen ? "true" : "false");
+}
+
+function toggleCategoryPanel() {
+  isCategoryPanelOpen = !isCategoryPanelOpen;
+  updateLayoutVisibility();
+}
+
+function toggleMessagesPanel() {
+  isMessagesPanelOpen = !isMessagesPanelOpen;
+  updateLayoutVisibility();
 }
 
 async function viewPost(postId) {
@@ -524,6 +622,10 @@ function connectWebSocket() {
 }
 
 function handleWebSocketMessage(data) {
+  if (data.type === "typing") {
+    handleTypingEvent(data.sender_id);
+    return;
+  }
   if (data.type !== "message") return;
 
   const senderId = data.sender_id;
@@ -542,6 +644,25 @@ function handleWebSocketMessage(data) {
   if (selectedChatUserId === senderId) {
     renderChatWindow();
     scrollChatToBottom();
+  }
+}
+
+function handleTypingEvent(senderId) {
+  if (!senderId) return;
+
+  if (typingTimeouts[senderId]) {
+    clearTimeout(typingTimeouts[senderId]);
+  }
+
+  typingTimeouts[senderId] = setTimeout(() => {
+    delete typingTimeouts[senderId];
+    if (selectedChatUserId === senderId) {
+      renderChatWindow();
+    }
+  }, 1600);
+
+  if (selectedChatUserId === senderId) {
+    renderChatWindow();
   }
 }
 
@@ -636,6 +757,7 @@ function renderChatWindow() {
   const user = chatUsers.find((u) => u.user_id === selectedChatUserId);
   const messages = chatMessages[selectedChatUserId] || [];
   const title = user ? user.nickname : "User";
+  const isTyping = !!typingTimeouts[selectedChatUserId];
 
   chat.innerHTML = `
     <div class="chat-room">
@@ -643,6 +765,7 @@ function renderChatWindow() {
         <div>
           <h3 class="chat-title">Chat with ${escapeHtml(title)}</h3>
           <div class="chat-status">${user && user.online ? "Online now" : "Offline"}</div>
+          ${isTyping ? `<div class="chat-typing">Typing...</div>` : ""}
         </div>
       </div>
       <div class="chat-messages" id="chatMessages">
@@ -652,7 +775,7 @@ function renderChatWindow() {
         }
       </div>
       <div class="chat-input">
-        <input id="chatInput" placeholder="Type a message..." onkeydown="if(event.key==='Enter'){sendMessage()}">
+        <textarea id="chatInput" rows="1" placeholder="Type a message..." onkeydown="handleChatInputKey(event)" oninput="handleChatInputTyping()"></textarea>
         <button class="chat-send" onclick="sendMessage()">Send</button>
       </div>
     </div>
@@ -741,6 +864,26 @@ function sendMessage() {
   loadChatUsers();
 }
 
+function handleChatInputTyping() {
+  if (!selectedChatUserId || !ws || ws.readyState !== WebSocket.OPEN) return;
+  const now = Date.now();
+  if (now < typingThrottleUntil) return;
+  typingThrottleUntil = now + 900;
+
+  ws.send(JSON.stringify({
+    type: "typing",
+    receiver_id: selectedChatUserId,
+  }));
+}
+
+function handleChatInputKey(event) {
+  if (event.key !== "Enter") return;
+  if (event.shiftKey) return;
+
+  event.preventDefault();
+  sendMessage();
+}
+
 // Utility functions
 function escapeHtml(text) {
   if (!text) return "";
@@ -803,3 +946,4 @@ async function init() {
 
 // Start the app
 init();
+

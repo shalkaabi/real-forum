@@ -30,9 +30,20 @@ COPY --from=builder /src/backend/uploads ./backend/uploads
 # Copy frontend static files
 COPY frontend ./frontend
 
+# Persist database/uploads when the container is recreated.
+VOLUME ["/app/backend/database", "/app/backend/uploads"]
+
 EXPOSE 8080
 
 CMD ["./forum-server"]
 
-# docker build -t name .
-# docker run -p 8080:8080 name
+#1 run - docker compose up -d
+#2 http://localhost:8080
+
+# if it running - docker compose ps
+# to stop it - docker compose down
+# restart - docker compose up -d --build
+# n restart - docker compose restart
+
+
+
