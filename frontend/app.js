@@ -629,10 +629,13 @@ async function loadPosts() {
   const result = await apiRequest("/posts", "GET");
   if (result.ok && result.data) {
     const postList = result.data;
-    posts = await Promise.all(postList.map(async (p) => {
-      p.reactions = await loadReactions('post', p.id);
-      p.myReaction = null; // Backend doesn't expose per-user reaction in count endpoint, so optimistic only
-      return p;
+    posts = postList.map(p => ({
+      ...p,
+      reactions: {
+        likes: p.likes || 0,
+        dislikes: p.dislikes || 0
+      },
+      myReaction: null
     }));
   }
 }

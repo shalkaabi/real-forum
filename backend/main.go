@@ -29,6 +29,7 @@ func main() {
 	http.HandleFunc("/notifications/", handlers.GetNotificationsHandler)
 	http.HandleFunc("/notifications/read", handlers.MarkNotificationRead)
 	http.HandleFunc("/notifications/read/", handlers.MarkNotificationRead)
+	http.HandleFunc("/notifications/count", api.GetUnreadNotificationCount)
 	http.HandleFunc("/messages", api.GetChatHistory)
 	http.HandleFunc("/chat/users", api.GetChatUsers(hub))
 	http.HandleFunc("/user/online", api.GetOnlineUsers(hub))
@@ -111,7 +112,7 @@ func main() {
 	})
 
 	// Avatars
-	http.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./uploads"))))
+	http.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./backend/uploads"))))
 
 	// Frontend static LAST with index fallback
 	fs := http.FileServer(http.Dir("./frontend"))

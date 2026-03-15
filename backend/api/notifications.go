@@ -118,3 +118,26 @@ func GetNotificationByID(notificationID string) (*Notification, error) {
 	n.Read = read == 1
 	return &n, nil
 }
+
+// GetUnreadNotificationCount returns unread notification count for user
+func GetUnreadNotificationCount(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	userID, err := session.CheckSession(r)
+	if err != nil {
+		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
+		return
+	}
+
+	var count int
+	err = database.DB.QueryRow(`
+		SELECT COUNT(*) FROM notifications 
+		WHERE user_id = ? AND read = 0
+	`, userID).Scan(&count)
+	if err != nil {
+		http.Error(w, `{"error":"Failed to fetch count"}`, http.StatusInternalServerError)
+		return
+	}
+
+	json.NewEncoder(w).Encode(map[string]int{"unread_count": count})
+}

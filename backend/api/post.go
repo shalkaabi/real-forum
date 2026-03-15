@@ -18,6 +18,8 @@ type PostResponse struct {
 	Content    string   `json:"content"`
 	Author     string   `json:"author"`
 	Avatar     string   `json:"avatar"`
+	Likes      int      `json:"likes"`
+	Dislikes   int      `json:"dislikes"`
 	CreatedAt  string   `json:"created_at"`
 	Categories []string `json:"categories"`
 }
@@ -48,12 +50,22 @@ func GetPosts(w http.ResponseWriter, r *http.Request) {
 	}
 	offset := (page - 1) * limit
 
-	// Base query
+	// Base query with likes/dislikes counts
 	query := `
-	SELECT posts.id, posts.user_id, posts.title, posts.content, posts.created_at,
-	       users.nickname, users.avatar
+	SELECT 
+		posts.id, posts.user_id, posts.title, posts.content, posts.created_at,
+		users.nickname, users.avatar,
+		COALESCE(likes_count, 0) as likes,
+		COALESCE(dislikes_count, 0) as dislikes
 	FROM posts
 	JOIN users ON posts.user_id = users.id
+	LEFT JOIN (
+		SELECT post_id, 
+			SUM(CASE WHEN reaction='like' THEN 1 ELSE 0 END) as likes_count,
+			SUM(CASE WHEN reaction='dislike' THEN 1 ELSE 0 END) as dislikes_count
+		FROM post_reactions 
+		GROUP BY post_id
+	) reactions ON reactions.post_id = posts.id
 	`
 	args := []interface{}{}
 
@@ -72,29 +84,18 @@ func GetPosts(w http.ResponseWriter, r *http.Request) {
 		args = append(args, searchPattern, searchPattern)
 	}
 
-	// Sorting
+	// Sorting - all use same base query now
 	switch sort {
 	case "oldest":
 		query += "ORDER BY posts.created_at ASC "
 	case "most_liked":
-		query = `
-		SELECT p.id, p.user_id, p.title, p.content, p.created_at, u.nickname, u.avatar
-		FROM posts p
-		JOIN users u ON p.user_id = u.id
-		LEFT JOIN (
-			SELECT post_id, COUNT(*) as likes_count
-			FROM post_reactions
-			WHERE reaction='like'
-			GROUP BY post_id
-		) pr ON pr.post_id = p.id
-		ORDER BY COALESCE(pr.likes_count,0) DESC
-		`
+		query += "ORDER BY likes DESC "
 	default: // newest
 		query += "ORDER BY posts.created_at DESC "
 	}
 
 	// Add pagination
-	query += "LIMIT ? OFFSET ?"
+	query += " LIMIT ? OFFSET ?"
 	args = append(args, limit, offset)
 
 	rows, err := database.DB.Query(query, args...)
@@ -107,9 +108,12 @@ func GetPosts(w http.ResponseWriter, r *http.Request) {
 	var posts []PostResponse
 	for rows.Next() {
 		var p PostResponse
-		if err := rows.Scan(&p.ID, &p.UserID, &p.Title, &p.Content, &p.CreatedAt, &p.Author, &p.Avatar); err != nil {
+		var likes, dislikes int
+		if err := rows.Scan(&p.ID, &p.UserID, &p.Title, &p.Content, &p.CreatedAt, &p.Author, &p.Avatar, &likes, &dislikes); err != nil {
 			continue
 		}
+		p.Likes = likes
+		p.Dislikes = dislikes
 		// Fetch categories for this post
 		categories, _ := GetCategoriesForPost(p.ID)
 		p.Categories = categories
@@ -122,13 +126,27 @@ func GetPosts(w http.ResponseWriter, r *http.Request) {
 // GetPostByID fetches a single post by ID
 func GetPostByID(postID string) (*PostResponse, error) {
 	var p PostResponse
+	var likes, dislikes int
 	err := database.DB.QueryRow(`
-		SELECT posts.id, posts.user_id, posts.title, posts.content, posts.created_at,
-		       users.nickname, users.avatar
+		SELECT 
+			posts.id, posts.user_id, posts.title, posts.content, posts.created_at,
+			users.nickname, users.avatar,
+			COALESCE(likes_count, 0) as likes,
+			COALESCE(dislikes_count, 0) as dislikes
 		FROM posts
 		JOIN users ON posts.user_id = users.id
+		LEFT JOIN (
+			SELECT post_id, 
+				SUM(CASE WHEN reaction='like' THEN 1 ELSE 0 END) as likes_count,
+				SUM(CASE WHEN reaction='dislike' THEN 1 ELSE 0 END) as dislikes_count
+			FROM post_reactions 
+			GROUP BY post_id
+		) reactions ON reactions.post_id = posts.id
 		WHERE posts.id = ?
-	`, postID).Scan(&p.ID, &p.UserID, &p.Title, &p.Content, &p.CreatedAt, &p.Author, &p.Avatar)
+	`, postID).Scan(&p.ID, &p.UserID, &p.Title, &p.Content, &p.CreatedAt, &p.Author, &p.Avatar, &likes, &dislikes)
+
+	p.Likes = likes
+	p.Dislikes = dislikes
 
 	if err != nil {
 		return nil, err
