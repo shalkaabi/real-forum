@@ -123,17 +123,9 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	reaction := ""
-	if userID != postAuthorID && reaction == "like" {
-		_, _ = database.DB.Exec(`
-			INSERT INTO notifications (id, user_id, actor_id, post_id, type)
-			VALUES (?, ?, ?, ?, ?)`,
-			uuid.New().String(),
-			postAuthorID,
-			userID,
-			postID,
-			"like",
-		)
+	reactionType := input.Reaction
+	if userID != postAuthorID && (reactionType == "like" || reactionType == "dislike") {
+		api.CreateNotification(postAuthorID, userID, reactionType, postID, "")
 	}
 
 	tx.Commit()

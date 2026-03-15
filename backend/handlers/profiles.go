@@ -8,6 +8,7 @@ import (
 	"real-time-forum/backend/api"
 	"real-time-forum/backend/database"
 	"real-time-forum/backend/session"
+	"strings"
 )
 
 // ProfileHandler handles both GET (fetch profile) and PUT (update profile)
@@ -72,34 +73,6 @@ func LogoutHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"status":"logged out"}`))
 }
 
-// UpdateProfileHandler allows updating profile info: nickname, first_name, last_name
-func UpdateProfileHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPut {
-		http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
-		return
-	}
-
-	userID, err := session.CheckSession(r)
-	if userID == "" {
-		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
-		return
-	}
-
-	var input api.UpdateProfileInput
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		http.Error(w, `{"error":"Invalid input"}`, http.StatusBadRequest)
-		return
-	}
-
-	err = api.UpdateUserProfile(userID, input)
-	if err != nil {
-		http.Error(w, `{"error":"Failed to update profile"}`, http.StatusInternalServerError)
-		return
-	}
-
-	w.Write([]byte(`{"status":"profile updated"}`))
-}
-
 // UploadAvatarHandler handles avatar file upload
 func UploadAvatarHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -145,4 +118,25 @@ func UploadAvatarHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Write([]byte(fmt.Sprintf(`{"status":"avatar updated","avatar_url":"/uploads/avatars/%s"}`, newFileName)))
+}
+
+// PublicProfileHandler gets any user's public profile (no auth required)
+func PublicProfileHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	userID := strings.TrimPrefix(r.URL.Path, "/profile/")
+	if userID == "" || userID == "avatar" {
+		http.Error(w, `{"error":"User ID required"}`, http.StatusBadRequest)
+		return
+	}
+
+	profile, err := api.GetUserProfile(userID)
+	if err != nil {
+		http.Error(w, `{"error":"User not found"}`, http.StatusNotFound)
+		return
+	}
+
+	// Hide private fields for public view
+	profile["email"] = nil
+	json.NewEncoder(w).Encode(profile)
 }

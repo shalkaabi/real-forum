@@ -2,7 +2,7 @@ services:
   forum:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: dockerfile
     container_name: real-time-forum
     ports:
       - "8080:8080"

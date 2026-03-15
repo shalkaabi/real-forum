@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"real-time-forum/backend/api"
+	"real-time-forum/backend/database"
 	"strings"
 )
 
@@ -53,10 +54,17 @@ func CreateCommentHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = api.CreateComment(userID, input.PostID, input.Content)
+	commentID, err := api.CreateComment(userID, input.PostID, input.Content)
 	if err != nil {
 		http.Error(w, `{"error":"Failed to create comment"}`, http.StatusInternalServerError)
 		return
+	}
+
+	// Notify post owner
+	var postOwnerID string
+	err = database.DB.QueryRow("SELECT user_id FROM posts WHERE id = ?", input.PostID).Scan(&postOwnerID)
+	if err == nil && postOwnerID != userID {
+		api.CreateNotification(postOwnerID, userID, "comment", input.PostID, commentID)
 	}
 
 	w.WriteHeader(http.StatusCreated)

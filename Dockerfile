@@ -44,6 +44,3 @@ CMD ["./forum-server"]
 # to stop it - docker compose down
 # restart - docker compose up -d --build
 # n restart - docker compose restart
-
-
-

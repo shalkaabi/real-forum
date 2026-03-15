@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"real-time-forum/backend/api"
+	"real-time-forum/backend/session"
 	"strings"
 )
 
@@ -106,7 +107,7 @@ func UpdatePostHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, err := getUserIDFromSession(r)
+	userID, err := session.CheckSession(r)
 	if err != nil {
 		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
 		return
@@ -150,7 +151,7 @@ func DeletePostHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, err := getUserIDFromSession(r)
+	userID, err := session.CheckSession(r)
 	if err != nil {
 		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
 		return

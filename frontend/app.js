@@ -20,6 +20,12 @@ let chatLoading = {};
 let chatUsersRefreshTimer = null;
 let typingTimeouts = {};
 let typingThrottleUntil = 0;
+let unreadCounts = {};
+let notifications = [];
+let unreadCount = 0;
+let notificationRefreshTimer = null;
+let notificationsPanelOpen = false;
+let avatarPreview = null;
 
 // API helper functions
 async function apiRequest(endpoint, method = "GET", body = null) {
@@ -51,7 +57,135 @@ async function apiRequest(endpoint, method = "GET", body = null) {
   }
 }
 
+// Reaction helpers
+async function loadReactions(entityType, id) {
+  const endpoint = entityType === 'post' ? `/posts/${id}/reactions` : `/comments/${id}/reactions`;
+  const result = await apiRequest(endpoint);
+  if (result.ok) {
+    const data = result.data;
+    return {
+      likes: data.likes || data.Likes || 0,
+      dislikes: data.dislikes || data.Dislikes || 0
+    };
+  }
+  return { likes: 0, dislikes: 0 };
+}
+
+window.react = async (entityType, id, reaction) => {
+  const entities = entityType === 'post' ? posts : (window.currentComments || []);
+  const entity = entities.find(e => e.id === id) || (entityType === 'post' && currentPost && currentPost.id === id ? currentPost : null);
+
+  if (!entity || !entity.reactions) return;
+
+  const success = await reactTo(entityType, id, reaction);
+  if (success) {
+    const wasActive = entity.myReaction === reaction;
+    const wasLike = entity.myReaction === 'like';
+    const wasDislike = entity.myReaction === 'dislike';
+
+    if (wasActive) {
+      // Remove
+      entity.reactions.likes -= 1;
+      entity.reactions.dislikes -= 1;
+      entity.myReaction = null;
+    } else {
+      // Add new or switch
+      if (wasLike) entity.reactions.likes -= 1;
+      if (wasDislike) entity.reactions.dislikes -= 1;
+      entity.myReaction = reaction;
+      if (reaction === 'like') entity.reactions.likes += 1;
+      if (reaction === 'dislike') entity.reactions.dislikes += 1;
+    }
+
+    // Re-render
+    if (entityType === 'post' && !currentPost) {
+      renderFeed();
+    } else if (currentPost) {
+      viewPost(currentPost.id);
+    }
+
+    // Refetch
+    setTimeout(async () => {
+      entity.reactions = await loadReactions(entityType, id);
+    }, 500);
+  }
+};
+
+async function reactTo(entityType, id, reaction) {
+  const endpoint = entityType === 'post' ? `/reactions` : `/comments/${id}/react`;
+  const body = entityType === 'post' ? { post_id: id, reaction } : { reaction };
+  const result = await apiRequest(endpoint, 'POST', body);
+  if (result.ok) {
+    return true;
+  }
+  alert(`Failed to ${reaction} ${entityType}`);
+  return false;
+}
+
+function renderReactions(entityType, data, myReaction = null, onReact) {
+  const activeClass = (r) => myReaction === r ? 'active' : '';
+  return `
+    <div class="reactions">
+      <button class="btn btn-ghost btn-reaction ${activeClass('like')}" onclick="react('${entityType}', '${data.id}', 'like')" title="Like">
+        👍 ${data.likes}
+      </button>
+      <button class="btn btn-ghost btn-reaction ${activeClass('dislike')}" onclick="react('${entityType}', '${data.id}', 'dislike')" title="Dislike">
+        👎 ${data.dislikes}
+      </button>
+    </div>
+  `;
+}
+
 // Render functions
+async function loadNotifications() {
+  if (!currentUser) return;
+  const result = await apiRequest("/notifications");
+  if (result.ok && Array.isArray(result.data)) {
+    notifications = result.data;
+    unreadCount = notifications.filter(n => !n.read).length;
+    updateNotificationBadge();
+  }
+}
+
+function updateNotificationBadge() {
+  const badge = document.querySelector(".notification-badge");
+  if (badge) {
+    badge.textContent = unreadCount > 99 ? "99+" : unreadCount;
+    badge.style.display = unreadCount > 0 ? "flex" : "none";
+  }
+}
+
+async function markNotificationRead(id) {
+  await apiRequest(`/notifications/read?id=${encodeURIComponent(id)}`);
+  await loadNotifications();
+}
+
+function toggleNotificationsPanel() {
+  notificationsPanelOpen = !notificationsPanelOpen;
+  const panel = document.getElementById("notificationsPanel");
+  const btn = document.getElementById("notificationBtn");
+  if (panel && btn) {
+    panel.style.display = notificationsPanelOpen ? "block" : "none";
+    btn.classList.toggle("active", notificationsPanelOpen);
+  }
+}
+
+function renderNotificationsPanel() {
+  if (notifications.length === 0) {
+    return `<div class="empty">No notifications</div>`;
+  }
+  return notifications.slice(0, 10).map(n => `
+    <div class="notification-item ${n.read ? 'read' : 'unread'}">
+      <div class="notification-text">
+        <strong>${escapeHtml(n.actor)}</strong> ${n.type} your ${n.post_id ? 'post' : 'comment'}
+        ${n.post_id ? `<button class="btn btn-ghost btn-xs" onclick="viewPost('${n.post_id}')">View</button>` : ''}
+      </div>
+      <div class="notification-time">${formatMessageTime(n.created_at)}</div>
+      ${!n.read ? `<button class="mark-read-btn" onclick="markNotificationRead('${n.id}')">Mark read</button>` : ''}
+    </div>
+  `).join("") + (notifications.length > 10 ? '<div class="more">More...</div>' : '');
+}
+
 function renderLogin() {
   app.innerHTML = `
     <div class="auth-page">
@@ -122,7 +256,7 @@ function renderRegister() {
           <input id="pass" class="input" type="password" placeholder="Min 8 chars, uppercase, lowercase, number, special char">
         </div>
         <button class="btn btn-primary btn-block" onclick="register()">Register</button>
-        <p>Already have an account? <a href="#" onclick="renderLogin()">Sign in</a></p>
+        <p>Already have an account? <a href="#" onclick="renderRegister()">Sign in</a></p>
       </div>
     </div>
   `;
@@ -142,7 +276,18 @@ async function renderForum() {
           <span class="forum-word">Forum</span>
         </div>
         <div class="nav-actions">
-          <div class="user-chip">Welcome, ${currentUser.nickname}</div>
+          <div class="user-chip" id="userChip">
+            ${currentUser.avatar ? `<img src="/uploads/avatars/${currentUser.avatar}" alt="Avatar" class="user-avatar">` : ''}
+            <span>${currentUser.nickname}</span>
+          </div>
+          <button id="notificationBtn" class="notification-btn" onclick="toggleNotificationsPanel()" title="Notifications">
+            <svg class="bull-icon" viewBox="0 0 24 24" height="20" width="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            <span class="notification-badge">0</span>
+          </button>
+          <button class="btn btn-ghost" onclick="renderProfile()">Profile</button>
           <button class="btn btn-ghost" onclick="logout()">Logout</button>
         </div>
       </nav>
@@ -154,16 +299,9 @@ async function renderForum() {
             <h2>Categories</h2>
             <div class="muted">Filter community posts</div>
           </div>
-          <button
-            class="btn btn-ghost category-toggle-btn"
-            aria-label="${isCategoryPanelOpen ? "Close categories" : "Open categories"}"
-            aria-expanded="${isCategoryPanelOpen ? "true" : "false"}"
-            onclick="toggleCategoryPanel()"
-          >
-            <span class="filter-icon" aria-hidden="true">
-              <span></span>
-              <span></span>
-              <span></span>
+          <button class="btn btn-ghost category-toggle-btn" onclick="toggleCategoryPanel()">
+            <span class="filter-icon">
+              <span></span><span></span><span></span>
             </span>
           </button>
         </div>
@@ -172,10 +310,8 @@ async function renderForum() {
       <section class="panel forum-panel">
         <div class="forum-content">
           <div class="panel-header">
-            <div>
-              <h2>Start a Post</h2>
-              <p>Share updates, questions, or ideas with the community.</p>
-            </div>
+            <h2>Start a Post</h2>
+            <p>Share updates, questions, or ideas with the community.</p>
           </div>
           <div class="composer">
             <select id="postCategory" class="input">
@@ -189,10 +325,8 @@ async function renderForum() {
             </div>
           </div>
           <div class="panel-header">
-            <div>
-              <h2>Community Feed</h2>
-              <div class="muted">Latest discussions from your network.</div>
-            </div>
+            <h2>Community Feed</h2>
+            <div class="muted">Latest discussions from your network.</div>
           </div>
           <div id="feed" class="feed"></div>
         </div>
@@ -203,13 +337,8 @@ async function renderForum() {
             <h2>Messages</h2>
             <div class="muted">Private conversations</div>
           </div>
-          <button
-            class="btn btn-ghost messages-toggle-btn"
-            aria-label="${isMessagesPanelOpen ? "Close messages" : "Open messages"}"
-            aria-expanded="${isMessagesPanelOpen ? "true" : "false"}"
-            onclick="toggleMessagesPanel()"
-          >
-            <span class="messages-icon" aria-hidden="true"></span>
+          <button class="btn btn-ghost messages-toggle-btn" onclick="toggleMessagesPanel()">
+            <span class="messages-icon"></span>
           </button>
         </div>
         <div class="chat-shell">
@@ -218,6 +347,13 @@ async function renderForum() {
         </div>
       </aside>
     </main>
+    <div id="notificationsPanel" class="notifications-panel" style="display:none; position:fixed; top:80px; right:20px; z-index:1000;">
+      <div class="panel-header">
+        <h3>Notifications</h3>
+        <button class="btn btn-ghost btn-xs" onclick="markAllRead()">Mark all</button>
+      </div>
+      <div id="notificationsList" class="notifications-list"></div>
+    </div>
   `;
 
   renderCategoryFilters();
@@ -226,11 +362,128 @@ async function renderForum() {
   renderFeed();
   connectWebSocket();
   await loadChatUsers();
+  loadNotifications(); // Initial load
   stopLiveSync();
   if (chatUsersRefreshTimer) clearInterval(chatUsersRefreshTimer);
   chatUsersRefreshTimer = setInterval(loadChatUsers, 5000);
   postsRefreshTimer = setInterval(refreshPostsLive, 4000);
   categoriesRefreshTimer = setInterval(refreshCategoriesLive, 12000);
+  notificationRefreshTimer = setInterval(loadNotifications, 5000);
+}
+
+async function renderProfile() {
+  if (!currentUser) {
+    renderForum();
+    return;
+  }
+
+  const avatarUrl = currentUser.avatar ? `/uploads/avatars/${currentUser.avatar}` : '/uploads/avatars/default.png';
+  
+  app.innerHTML = `
+    <div class="profile-page">
+      <div class="profile-card">
+        <div class="profile-header">
+          <h1>My Profile</h1>
+          <button class="btn btn-ghost" onclick="renderForum()">← Back to Forum</button>
+        </div>
+        <div class="profile-avatar-section">
+          <div class="avatar-container">
+            <img id="avatarPreview" src="${avatarUrl}" alt="Profile Avatar" class="avatar-preview">
+            <label for="avatarInput" class="avatar-upload-btn">Change Avatar</label>
+            <input id="avatarInput" type="file" accept="image/jpeg,image/png" class="avatar-input">
+          </div>
+        </div>
+        <form id="profileForm" class="profile-form">
+          <div class="field">
+            <label>Nickname</label>
+            <input id="profileNickname" class="input" value="${escapeHtml(currentUser.nickname || '')}">
+          </div>
+          <div class="field">
+            <label>First Name</label>
+            <input id="profileFirstName" class="input" value="${escapeHtml(currentUser.first_name || '')}">
+          </div>
+          <div class="field">
+            <label>Last Name</label>
+            <input id="profileLastName" class="input" value="${escapeHtml(currentUser.last_name || '')}">
+          </div>
+          <div class="field">
+            <label>Age</label>
+            <input id="profileAge" class="input" type="number" value="${currentUser.age || ''}">
+          </div>
+          <div class="field">
+            <label>Gender</label>
+            <select id="profileGender" class="input">
+              <option value="">Select...</option>
+              <option value="Male" ${currentUser.gender === 'Male' ? 'selected' : ''}>Male</option>
+              <option value="Female" ${currentUser.gender === 'Female' ? 'selected' : ''}>Female</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Save Changes</button>
+        </form>
+      </div>
+    </div>
+  `;
+
+  // Event listeners
+  document.getElementById('avatarInput').addEventListener('change', handleAvatarChange);
+  document.getElementById('profileForm').addEventListener('submit', handleProfileSave);
+}
+
+function handleAvatarChange(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    avatarPreview = e.target.result;
+    document.getElementById('avatarPreview').src = avatarPreview;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function handleProfileSave(e) {
+  e.preventDefault();
+
+  const updateData = {
+    nickname: document.getElementById('profileNickname').value,
+    first_name: document.getElementById('profileFirstName').value,
+    last_name: document.getElementById('profileLastName').value,
+    age: parseInt(document.getElementById('profileAge').value) || 0,
+    gender: document.getElementById('profileGender').value,
+  };
+
+  const result = await apiRequest('/profile', 'PUT', updateData);
+  if (result.ok) {
+    currentUser = { ...currentUser, ...updateData };
+    if (avatarPreview) {
+      await uploadAvatar();
+    }
+    renderForum();
+    alert('Profile updated!');
+  } else {
+    alert('Failed to update profile: ' + (result.data.error || result.data));
+  }
+}
+
+async function uploadAvatar() {
+  const avatarInput = document.getElementById('avatarInput');
+  const file = avatarInput.files[0];
+  if (!file) return;
+
+  const formData = new FormData();
+  formData.append('avatar', file);
+
+  const options = {
+    method: 'POST',
+    body: formData,
+    credentials: 'include',
+  };
+
+  const result = await fetch('/profile/avatar', options);
+  if (result.ok) {
+    const data = await result.json();
+    currentUser.avatar = data.avatar_url.split('/').pop();
+  }
 }
 
 // Auth functions
@@ -291,6 +544,10 @@ async function login() {
 }
 
 async function logout() {
+  if (notificationRefreshTimer) {
+    clearInterval(notificationRefreshTimer);
+    notificationRefreshTimer = null;
+  }
   // Close WebSocket
   if (ws) {
     ws.close();
@@ -305,6 +562,8 @@ async function logout() {
   // Clear session
   await apiRequest("/logout", "POST");
   currentUser = null;
+  notifications = [];
+  unreadCount = 0;
   chatUsers = [];
   selectedChatUserId = null;
   chatMessages = {};
@@ -369,7 +628,12 @@ async function loadCategories() {
 async function loadPosts() {
   const result = await apiRequest("/posts", "GET");
   if (result.ok && result.data) {
-    posts = result.data;
+    const postList = result.data;
+    posts = await Promise.all(postList.map(async (p) => {
+      p.reactions = await loadReactions('post', p.id);
+      p.myReaction = null; // Backend doesn't expose per-user reaction in count endpoint, so optimistic only
+      return p;
+    }));
   }
 }
 
@@ -428,6 +692,11 @@ function renderFeed() {
   const feed = document.getElementById("feed");
   if (!feed) return;
 
+  const notificationsList = document.getElementById("notificationsList");
+  if (notificationsList) {
+    notificationsList.innerHTML = renderNotificationsPanel();
+  }
+
   const filteredPosts = getFilteredPosts();
 
   if (!filteredPosts || filteredPosts.length === 0) {
@@ -447,6 +716,7 @@ function renderFeed() {
       <h3>${escapeHtml(p.title)}</h3>
       <p>${escapeHtml(p.content)}</p>
       <div class="post-actions">
+        ${renderReactions('post', p, p.myReaction)}
         <button class="btn btn-ghost" onclick="viewPost('${p.id}')">View Comments</button>
         ${p.user_id === currentUser?.id ? `<button class="btn btn-ghost" onclick="deletePost('${p.id}')">Delete</button>` : ""}
       </div>
@@ -527,45 +797,73 @@ async function viewPost(postId) {
   currentPost = posts.find(p => p.id === postId);
   if (!currentPost) return;
 
+  // Fetch reactions for currentPost if not loaded
+  if (!currentPost.reactions) {
+    currentPost.reactions = await loadReactions('post', postId);
+    currentPost.myReaction = null;
+  }
+
   // Fetch comments for this post
-  const result = await apiRequest(`/comments/${postId}`, "GET");
+  const result = await apiRequest(`/comments?post_id=${postId}`, "GET"); // Note: backend uses query param
   let comments = [];
   if (result.ok && result.data) {
-    comments = result.data;
+    window.currentComments = await Promise.all(result.data.map(async (c) => {
+      c.reactions = await loadReactions('comment', c.id);
+      c.myReaction = null;
+      return c;
+    }));
+    comments = window.currentComments;
   }
 
   const feed = document.getElementById("feed");
+
+  // Clear feed and show ONLY the selected post + comments (no other posts list)
   feed.innerHTML = `
-    <div class="card post-card">
-      <div class="post-head">
-        <span class="chip">${currentPost.categories ? currentPost.categories.join(", ") : "General"}</span>
-        <span class="meta">by ${currentPost.author || "Unknown"}</span>
+    <div class="post-detail-view">
+      <div class="card post-card full-post">
+        <div class="post-head">
+          <span class="chip">${currentPost.categories ? currentPost.categories.join(", ") : "General"}</span>
+          <span class="meta">by ${currentPost.author || "Unknown"}</span>
+        </div>
+        <h3>${escapeHtml(currentPost.title)}</h3>
+        <p>${escapeHtml(currentPost.content)}</p>
+        <div class="post-actions">
+          ${renderReactions('post', currentPost, currentPost.myReaction)}
+          <button class="btn btn-ghost" onclick="backToFeed()">← Back to Feed</button>
+        </div>
       </div>
-      <h3>${escapeHtml(currentPost.title)}</h3>
-      <p>${escapeHtml(currentPost.content)}</p>
-      <button class="btn btn-ghost" onclick="renderForum()">Back to Feed</button>
-    </div>
-    
-    <div class="card">
-      <h3>Comments</h3>
-      ${comments && comments.length > 0 
-        ? comments.map(c => `
-          <div class="message">
-            <strong>${escapeHtml(c.author || "Unknown")}:</strong> ${escapeHtml(c.content)}
-          </div>
-        `).join("")
-        : `<div class="empty">No comments yet.</div>`
-      }
       
-      <div class="field">
-        <label>Add a comment</label>
-        <input id="commentInput" class="input" placeholder="Write a comment...">
-      </div>
-      <div class="post-actions">
-        <button class="btn btn-primary" onclick="addComment('${postId}')">Comment</button>
+      <div class="card comments-section">
+        <h3>Comments</h3>
+        ${comments && comments.length > 0 
+          ? comments.map(c => `
+            <div class="message">
+              <strong>${escapeHtml(c.author || "Unknown")}:</strong> ${escapeHtml(c.content)}
+              <div class="post-actions">
+                ${renderReactions('comment', c, c.myReaction)}
+              </div>
+            </div>
+          `).join("")
+          : `<div class="empty">No comments yet.</div>`
+        }
+        
+        <div class="field">
+          <label>Add a comment</label>
+          <input id="commentInput" class="input" placeholder="Write a comment...">
+        </div>
+        <div class="post-actions">
+          <button class="btn btn-primary" onclick="addComment('${postId}')">Comment</button>
+        </div>
       </div>
     </div>
   `;
+}
+
+// Separate function to explicitly go back to full feed (clear currentPost state)
+function backToFeed() {
+  currentPost = null;
+  window.currentComments = [];
+  renderForum();
 }
 
 async function addComment(postId) {
@@ -622,6 +920,10 @@ function connectWebSocket() {
 }
 
 function handleWebSocketMessage(data) {
+  if (data.type === "notification") {
+    loadNotifications();
+    return;
+  }
   if (data.type === "typing") {
     handleTypingEvent(data.sender_id);
     return;
@@ -638,6 +940,11 @@ function handleWebSocketMessage(data) {
     content: data.content || "",
     created_at: data.created_at || new Date().toISOString(),
   });
+
+  // Track unread count if not current chat
+  if (senderId !== selectedChatUserId) {
+    unreadCounts[senderId] = (unreadCounts[senderId] || 0) + 1;
+  }
 
   loadChatUsers();
 
@@ -692,11 +999,15 @@ function renderChatSidebar() {
       const preview = u.last_message ? escapeHtml(u.last_message) : "No messages yet";
       const statusClass = u.online ? "online" : "offline";
       const activeClass = selectedChatUserId === u.user_id ? "active" : "";
+      const unreadCount = unreadCounts[u.user_id] || 0;
+      const unreadBadge = unreadCount > 0 ? 
+        `<div class="unread-badge">${unreadCount > 99 ? '99+' : unreadCount}</div>` : '';
       return `
         <button class="chat-user ${activeClass}" onclick="openChat('${u.user_id}')">
           <div class="chat-user-top">
             <span class="chat-user-name">${escapeHtml(u.nickname)}</span>
             <span class="chat-user-status ${statusClass}">${u.online ? "Online" : "Offline"}</span>
+            ${unreadBadge}
           </div>
           <div class="chat-user-preview">${preview}</div>
         </button>
@@ -707,6 +1018,7 @@ function renderChatSidebar() {
 
 async function openChat(userId) {
   selectedChatUserId = userId;
+  unreadCounts[userId] = 0;
   chatMessages[userId] = [];
   chatOffsets[userId] = 0;
   chatHasMore[userId] = true;
@@ -946,4 +1258,3 @@ async function init() {
 
 // Start the app
 init();
-
