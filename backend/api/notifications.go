@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"real-time-forum/backend/database"
 	"real-time-forum/backend/session"
+	"real-time-forum/backend/websocket"
 
 	"github.com/google/uuid"
 )
@@ -79,7 +80,7 @@ func MarkNotificationRead(userID, notificationID string) error {
 	return nil
 }
 
-// CreateNotification creates a new notification
+// CreateNotification creates a new notification and broadcasts it via WebSocket if user online
 func CreateNotification(userID, actorID, notificationType, postID, commentID string) error {
 	id := uuid.New().String()
 	_, err := database.DB.Exec(`
@@ -87,7 +88,19 @@ func CreateNotification(userID, actorID, notificationType, postID, commentID str
 		VALUES (?, ?, ?, ?, ?, ?)`,
 		id, userID, actorID, postID, commentID, notificationType,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// Broadcast via WebSocket if recipient is online
+	if websocket.GlobalHub != nil {
+		notificationMsg, _ := json.Marshal(map[string]string{
+			"type": "notification",
+		})
+		websocket.GlobalHub.BroadcastToUser(userID, notificationMsg)
+	}
+
+	return nil
 }
 
 // NotificationExists checks if a notification exists

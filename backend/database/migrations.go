@@ -135,7 +135,9 @@ func RunMigrations() {
 		`CREATE INDEX IF NOT EXISTS idx_posts_created 
 			ON posts(created_at);`,
 
-		`CREATE INDEX IF NOT EXISTS idx_notifications_user ON 
+		`CREATE INDEX IF NOT EXISTS idx_post_reactions_post_reaction ON post_reactions(post_id, reaction);
+		CREATE INDEX IF NOT EXISTS idx_comment_reactions_comment_reaction ON comment_reactions(comment_id, reaction);
+		CREATE INDEX IF NOT EXISTS idx_notifications_user ON 
 			notifications(user_id, read, created_at);`,
 
 		`CREATE INDEX IF NOT EXISTS idx_messages_chat

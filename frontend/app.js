@@ -174,17 +174,30 @@ function renderNotificationsPanel() {
   if (notifications.length === 0) {
     return `<div class="empty">No notifications</div>`;
   }
-  return notifications.slice(0, 10).map(n => `
-    <div class="notification-item ${n.read ? 'read' : 'unread'}">
-      <div class="notification-text">
-        <strong>${escapeHtml(n.actor)}</strong> ${n.type} your ${n.post_id ? 'post' : 'comment'}
-        ${n.post_id ? `<button class="btn btn-ghost btn-xs" onclick="viewPost('${n.post_id}')">View</button>` : ''}
+  
+  return notifications.slice(0, 10).map(n => {
+    let actionText = 'interacted with';
+    if (n.type === 'comment') actionText = 'commented on';
+    else if (n.type === 'like') actionText = 'liked';
+    else if (n.type === 'dislike') actionText = 'disliked';
+    
+    let targetText = 'post';
+    if (n.comment_id) targetText = 'comment';
+    else if (n.post_id) targetText = 'post';
+    
+    return `
+      <div class="notification-item ${n.read ? 'read' : 'unread'}">
+        <div class="notification-text">
+          <strong>${escapeHtml(n.actor)}</strong> ${actionText} your ${targetText}
+          ${n.post_id ? `<button class="btn btn-ghost btn-xs" onclick="viewPost('${n.post_id}')">View</button>` : ''}
+        </div>
+        <div class="notification-time">${formatMessageTime(n.created_at)}</div>
+        ${!n.read ? `<button class="mark-read-btn" onclick="markNotificationRead('${n.id}')">Mark read</button>` : ''}
       </div>
-      <div class="notification-time">${formatMessageTime(n.created_at)}</div>
-      ${!n.read ? `<button class="mark-read-btn" onclick="markNotificationRead('${n.id}')">Mark read</button>` : ''}
-    </div>
-  `).join("") + (notifications.length > 10 ? '<div class="more">More...</div>' : '');
+    `;
+  }).join("") + (notifications.length > 10 ? '<div class="more">More...</div>' : '');
 }
+
 
 function renderLogin() {
   app.innerHTML = `
@@ -923,6 +936,21 @@ function connectWebSocket() {
 }
 
 function handleWebSocketMessage(data) {
+  if (data.type === "reaction_update") {
+    const { entity_type, entity_id, likes, dislikes } = data;
+    if (entity_type === 'post') {
+      let post = posts.find(p => p.id === entity_id) || (currentPost && currentPost.id === entity_id ? currentPost : null);
+      if (post && post.reactions) {
+        post.reactions.likes = likes;
+        post.reactions.dislikes = dislikes;
+        if (currentPost && currentPost.id === entity_id) {
+          viewPost(entity_id);
+        } else {
+          renderFeed();
+        }
+      }
+    }
+  }
   if (data.type === "notification") {
     loadNotifications();
     return;

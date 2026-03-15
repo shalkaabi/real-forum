@@ -42,14 +42,25 @@ func GetPostReactions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var likes, dislikes int
-	database.DB.QueryRow(`SELECT COUNT(*) FROM post_reactions WHERE post_id = ? AND reaction = 'like'`, postID).Scan(&likes)
-	database.DB.QueryRow(`SELECT COUNT(*) FROM post_reactions WHERE post_id = ? AND reaction = 'dislike'`, postID).Scan(&dislikes)
+	rows, err := database.DB.Query(`SELECT reaction, COUNT(*) FROM post_reactions WHERE post_id = ? GROUP BY reaction`, postID)
+	if err != nil {
+		http.Error(w, `{"error":"Database error"}`, http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	counts := map[string]int{"like": 0, "dislike": 0}
+	for rows.Next() {
+		var reaction string
+		var cnt int
+		rows.Scan(&reaction, &cnt)
+		counts[reaction] = cnt
+	}
 
 	json.NewEncoder(w).Encode(PostReactionCount{
 		PostID:   postID,
-		Likes:    likes,
-		Dislikes: dislikes,
+		Likes:    counts["like"],
+		Dislikes: counts["dislike"],
 	})
 }
 
@@ -70,14 +81,25 @@ func GetCommentReactions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var likes, dislikes int
-	database.DB.QueryRow(`SELECT COUNT(*) FROM comment_reactions WHERE comment_id=? AND reaction='like'`, commentID).Scan(&likes)
-	database.DB.QueryRow(`SELECT COUNT(*) FROM comment_reactions WHERE comment_id=? AND reaction='dislike'`, commentID).Scan(&dislikes)
+	rows, err := database.DB.Query(`SELECT reaction, COUNT(*) FROM comment_reactions WHERE comment_id=? GROUP BY reaction`, commentID)
+	if err != nil {
+		http.Error(w, `{"error":"Database error"}`, http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+
+	counts := map[string]int{"like": 0, "dislike": 0}
+	for rows.Next() {
+		var reaction string
+		var cnt int
+		rows.Scan(&reaction, &cnt)
+		counts[reaction] = cnt
+	}
 
 	json.NewEncoder(w).Encode(CommentReactionCount{
 		CommentID: commentID,
-		Likes:     likes,
-		Dislikes:  dislikes,
+		Likes:     counts["like"],
+		Dislikes:  counts["dislike"],
 	})
 }
 
@@ -86,14 +108,24 @@ func GetPostReactionCounts(postIDs []string) (map[string]PostReactionCount, erro
 	result := make(map[string]PostReactionCount)
 
 	for _, postID := range postIDs {
-		var likes, dislikes int
-		database.DB.QueryRow(`SELECT COUNT(*) FROM post_reactions WHERE post_id = ? AND reaction = 'like'`, postID).Scan(&likes)
-		database.DB.QueryRow(`SELECT COUNT(*) FROM post_reactions WHERE post_id = ? AND reaction = 'dislike'`, postID).Scan(&dislikes)
+		rows, err := database.DB.Query(`SELECT reaction, COUNT(*) FROM post_reactions WHERE post_id = ? GROUP BY reaction`, postID)
+		if err != nil {
+			continue // skip error for batch
+		}
+		defer rows.Close()
+
+		counts := map[string]int{"like": 0, "dislike": 0}
+		for rows.Next() {
+			var reaction string
+			var cnt int
+			rows.Scan(&reaction, &cnt)
+			counts[reaction] = cnt
+		}
 
 		result[postID] = PostReactionCount{
 			PostID:   postID,
-			Likes:    likes,
-			Dislikes: dislikes,
+			Likes:    counts["like"],
+			Dislikes: counts["dislike"],
 		}
 	}
 

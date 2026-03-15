@@ -7,6 +7,7 @@ import (
 	"real-time-forum/backend/api"
 	"real-time-forum/backend/database"
 	"real-time-forum/backend/session"
+	"real-time-forum/backend/websocket"
 	"strings"
 
 	"github.com/google/uuid"
@@ -65,6 +66,12 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"Invalid reaction type"}`, http.StatusBadRequest)
 		return
 	}
+	var postAuthorID string
+	err = database.DB.QueryRow("SELECT user_id FROM posts WHERE id = ?", postID).Scan(&postAuthorID)
+	if err != nil {
+		http.Error(w, `{"error":"Post not found"}`, http.StatusInternalServerError)
+		return
+	}
 	// Transaction for safety
 	tx, err := database.DB.Begin()
 	if err != nil {
@@ -88,7 +95,37 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"Failed to insert reaction"}`, http.StatusInternalServerError)
 			return
 		}
+
+		// Notify post author about new reaction
+		if postAuthorID != userID {
+			api.CreateNotification(postAuthorID, userID, input.Reaction, postID, "")
+		}
+
 		tx.Commit()
+
+		// Broadcast real-time reaction update to post author
+		rows, err := database.DB.Query(`SELECT reaction, COUNT(*) FROM post_reactions WHERE post_id = ? GROUP BY reaction`, postID)
+		if err == nil {
+			defer rows.Close()
+			counts := map[string]int{"like": 0, "dislike": 0}
+			for rows.Next() {
+				var reaction string
+				var cnt int
+				rows.Scan(&reaction, &cnt)
+				counts[reaction] = cnt
+			}
+			if postAuthorID != userID && websocket.GlobalHub != nil {
+				msg, _ := json.Marshal(map[string]interface{}{
+					"type":        "reaction_update",
+					"entity_type": "post",
+					"entity_id":   postID,
+					"likes":       counts["like"],
+					"dislikes":    counts["dislike"],
+				})
+				websocket.GlobalHub.BroadcastToUser(postAuthorID, msg)
+			}
+		}
+
 		w.Write([]byte(`{"status":"added"}`))
 		return
 	}
@@ -101,6 +138,30 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tx.Commit()
+
+		// Broadcast real-time reaction update to post author
+		rows, err := database.DB.Query(`SELECT reaction, COUNT(*) FROM post_reactions WHERE post_id = ? GROUP BY reaction`, postID)
+		if err == nil {
+			defer rows.Close()
+			counts := map[string]int{"like": 0, "dislike": 0}
+			for rows.Next() {
+				var reaction string
+				var cnt int
+				rows.Scan(&reaction, &cnt)
+				counts[reaction] = cnt
+			}
+			if postAuthorID != userID && websocket.GlobalHub != nil {
+				msg, _ := json.Marshal(map[string]interface{}{
+					"type":        "reaction_update",
+					"entity_type": "post",
+					"entity_id":   postID,
+					"likes":       counts["like"],
+					"dislikes":    counts["dislike"],
+				})
+				websocket.GlobalHub.BroadcastToUser(postAuthorID, msg)
+			}
+		}
+
 		w.Write([]byte(`{"status":"removed"}`))
 		return
 	}
@@ -112,24 +173,33 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var postAuthorID string
-	err = database.DB.QueryRow(
-		"SELECT user_id FROM posts WHERE id = ?",
-		postID,
-	).Scan(&postAuthorID)
-
-	if err != nil {
-		http.Error(w, `{"error":"Post not found"}`, http.StatusBadRequest)
-		return
-	}
-
-	reactionType := input.Reaction
-	if userID != postAuthorID && (reactionType == "like" || reactionType == "dislike") {
-		api.CreateNotification(postAuthorID, userID, reactionType, postID, "")
-	}
-
 	tx.Commit()
+
+	// Broadcast real-time reaction update to post author
+	rows, err := database.DB.Query(`SELECT reaction, COUNT(*) FROM post_reactions WHERE post_id = ? GROUP BY reaction`, postID)
+	if err == nil {
+		defer rows.Close()
+		counts := map[string]int{"like": 0, "dislike": 0}
+		for rows.Next() {
+			var reaction string
+			var cnt int
+			rows.Scan(&reaction, &cnt)
+			counts[reaction] = cnt
+		}
+		if postAuthorID != userID && websocket.GlobalHub != nil {
+			msg, _ := json.Marshal(map[string]interface{}{
+				"type":        "reaction_update",
+				"entity_type": "post",
+				"entity_id":   postID,
+				"likes":       counts["like"],
+				"dislikes":    counts["dislike"],
+			})
+			websocket.GlobalHub.BroadcastToUser(postAuthorID, msg)
+		}
+	}
+
 	w.Write([]byte(`{"status":"updated"}`))
+
 }
 
 //return counts
@@ -198,6 +268,14 @@ func ReactToComment(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"Failed to insert reaction"}`, http.StatusInternalServerError)
 			return
 		}
+
+		// Notify comment author about new reaction
+		var commentAuthorID string
+		err = tx.QueryRow("SELECT user_id FROM comments WHERE id = ?", commentID).Scan(&commentAuthorID)
+		if err == nil && commentAuthorID != userID {
+			api.CreateNotification(commentAuthorID, userID, input.Reaction, "", commentID)
+		}
+
 		tx.Commit()
 		w.Write([]byte(`{"status":"added"}`))
 		return
