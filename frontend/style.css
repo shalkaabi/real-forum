@@ -194,6 +194,11 @@ label {
   width: 100%;
 }
 
+.btn-small {
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
 .topbar {
   position: sticky;
   top: 0;
@@ -236,6 +241,69 @@ label {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.notification-btn {
+  position: relative;
+}
+
+.notification-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #f97316;
+  color: #fff;
+  font-size: 11px;
+}
+
+.notifications-tray {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: none;
+}
+
+.notifications-tray.open {
+  display: block;
+}
+
+.notifications-card {
+  margin: 0 0 16px auto;
+  width: min(420px, 100%);
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.notification-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  color: var(--text);
+  border: none;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  padding: 14px 16px;
+  cursor: pointer;
+}
+
+.notification-item.unread {
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.notification-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.notification-time {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .user-chip {
@@ -410,6 +478,38 @@ label {
   font-size: 13px;
 }
 
+.status-banner-host {
+  margin-bottom: 16px;
+}
+
+.status-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.72);
+}
+
+.status-banner.warning {
+  border-color: rgba(251, 191, 36, 0.4);
+}
+
+.status-banner.success {
+  border-color: rgba(74, 222, 128, 0.45);
+}
+
+.status-banner.error {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.error-card p {
+  color: var(--text);
+  margin-bottom: 20px;
+}
+
 .composer {
   display: grid;
   gap: 12px;
@@ -460,6 +560,18 @@ label {
   display: flex;
   justify-content: flex-end;
   margin-top: 12px;
+}
+
+.split-actions {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reaction-summary {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .chat-panel {
@@ -749,6 +861,30 @@ label {
   font-size: 13px;
 }
 
+.comments-stack {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 16px;
+}
+
+.comment-card {
+  display: grid;
+  gap: 10px;
+}
+
+.comment-meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.comment-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .chat-input {
   display: flex;
   align-items: flex-end;
@@ -777,6 +913,15 @@ label {
 
 .chat-input textarea:focus {
   outline: none;
+}
+
+.chat-input.disabled {
+  opacity: 0.7;
+}
+
+.chat-input.disabled textarea,
+.chat-input.disabled button {
+  cursor: not-allowed;
 }
 
 .chat-send {

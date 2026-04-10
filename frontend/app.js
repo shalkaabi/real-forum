@@ -1,669 +1,350 @@
 const app = document.getElementById("app");
-let currentUser = null;
-let posts = [];
-let categories = [];
-let currentPost = null;
-let selectedFeedCategory = "all";
-let isCategoryPanelOpen = false;
-let isMessagesPanelOpen = false;
-let postsRefreshTimer = null;
-let categoriesRefreshTimer = null;
 
-// WebSocket connection for real-time chat
-let ws = null;
-let chatUsers = [];
-let selectedChatUserId = null;
-let chatMessages = {};
-let chatOffsets = {};
-let chatHasMore = {};
-let chatLoading = {};
-let chatUsersRefreshTimer = null;
-let typingTimeouts = {};
-let typingThrottleUntil = 0;
+let currentUser = null, posts = [], categories = [], currentPost = null;
+let selectedFeedCategory = "all", isCategoryPanelOpen = false, isMessagesPanelOpen = true, isNotificationsOpen = false;
+let postsRefreshTimer = null, categoriesRefreshTimer = null, notificationsRefreshTimer = null, chatUsersRefreshTimer = null;
+let activeError = null, notifications = [], postReactionCounts = {}, commentReactionCounts = {};
+let ws = null, chatUsers = [], selectedChatUserId = null, chatMessages = {}, chatOffsets = {}, chatHasMore = {}, chatLoading = {}, typingTimeouts = {}, typingThrottleByUser = {};
 
-// API helper functions
 async function apiRequest(endpoint, method = "GET", body = null) {
-  const options = {
-    method,
-    headers: {
-      "Content-Type": "application/json",
-    },
-    credentials: "include", // Include cookies for session
-  };
-
-  if (body) {
-    options.body = JSON.stringify(body);
-  }
-
+  const options = { method, headers: { "Content-Type": "application/json" }, credentials: "include" };
+  if (body) options.body = JSON.stringify(body);
   try {
     const response = await fetch(endpoint, options);
     const text = await response.text();
-    
-    // Try to parse as JSON, fallback to text
-    try {
-      return { ok: response.ok, data: JSON.parse(text), status: response.status };
-    } catch {
-      return { ok: response.ok, data: text, status: response.status };
-    }
-  } catch (error) {
-    console.error("API Error:", error);
-    return { ok: false, data: error.message, status: 500 };
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    return { ok: response.ok, status: response.status, data, error: extractErrorMessage(data, response.status) };
+  } catch {
+    return { ok: false, status: 0, data: null, error: "Network error. Please check your connection and try again." };
   }
 }
 
-// Render functions
+function extractErrorMessage(data, status) {
+  if (data && typeof data === "object" && data.error) return data.error;
+  if (typeof data === "string" && data.trim()) return data;
+  if (status === 401) return "Your session expired. Please log in again.";
+  if (status === 403) return "You do not have permission to do that.";
+  if (status === 404) return "The requested resource could not be found.";
+  if (status >= 500) return "The server hit an error. Please try again.";
+  return "Something went wrong.";
+}
+
+function setError(message, title = "Something went wrong", kind = "error") { activeError = { title, message, kind }; renderActiveBanner(); }
+function clearError() { activeError = null; renderActiveBanner(); }
+
+function renderActiveBanner() {
+  const host = document.getElementById("statusBanner");
+  if (!host) return;
+  if (!activeError) { host.innerHTML = ""; host.className = "status-banner-host"; return; }
+  host.className = `status-banner-host ${activeError.kind}`;
+  host.innerHTML = `<div class="status-banner ${activeError.kind}"><div><strong>${escapeHtml(activeError.title)}</strong><p>${escapeHtml(activeError.message)}</p></div><button class="btn btn-ghost btn-small" onclick="clearError()">Dismiss</button></div>`;
+}
+
+function renderFatalPage(title, message, actionLabel = "Back to login", action = "renderLogin()") {
+  stopLiveSync();
+  app.innerHTML = `<div class="auth-page"><div class="auth-card error-card"><div class="brand"><div><div class="brand-title forum-word">Forum</div><div class="brand-sub">We hit an issue loading the app.</div></div></div><h2 class="auth-title">${escapeHtml(title)}</h2><p>${escapeHtml(message)}</p><button class="btn btn-primary btn-block" onclick="${action}">${escapeHtml(actionLabel)}</button></div></div>`;
+}
+
 function renderLogin() {
-  app.innerHTML = `
-    <div class="auth-page">
-      <div class="auth-card">
-        <div class="brand">
-          <div>
-            <div class="brand-title forum-word">Forum</div>
-            <div class="brand-sub">Connect, discuss, and share ideas.</div>
-          </div>
-        </div>
-        <h2 class="auth-title">Sign in</h2>
-        <div class="field">
-          <label>Nickname or Email</label>
-          <input id="loginUser" class="input" placeholder="name@example.com">
-        </div>
-        <div class="field">
-          <label>Password</label>
-          <input id="loginPass" class="input" type="password" placeholder="Your password">
-        </div>
-        <button class="btn btn-primary btn-block" onclick="login()">Login</button>
-        <p>Don't have an account? <a href="#" onclick="renderRegister()">Register</a></p>
-      </div>
-    </div>
-  `;
+  clearError();
+  app.innerHTML = `<div class="auth-page"><div class="auth-card"><div class="brand"><div><div class="brand-title forum-word">Forum</div><div class="brand-sub">Connect, discuss, and share ideas.</div></div></div><h2 class="auth-title">Sign in</h2><div id="statusBanner" class="status-banner-host"></div><div class="field"><label>Nickname or Email</label><input id="loginUser" class="input" placeholder="name@example.com"></div><div class="field"><label>Password</label><input id="loginPass" class="input" type="password" placeholder="Your password"></div><button class="btn btn-primary btn-block" onclick="login()">Login</button><p>Don't have an account? <a href="#" onclick="renderRegister(); return false;">Register</a></p></div></div>`;
 }
 
 function renderRegister() {
-  app.innerHTML = `
-    <div class="auth-page">
-      <div class="auth-card">
-        <div class="brand">
-          <div>
-            <div class="brand-title forum-word">Forum</div>
-            <div class="brand-sub">Create your professional profile.</div>
-          </div>
-        </div>
-        <h2 class="auth-title">Create account</h2>
-        <div class="field">
-          <label>Nickname *</label>
-          <input id="nick" class="input" placeholder="Your public name (min 3 chars)">
-        </div>
-        <div class="field">
-          <label>Age</label>
-          <input id="age" class="input" type="number" placeholder="18">
-        </div>
-        <div class="field">
-          <label>Gender</label>
-          <select id="gender" class="input">
-            <option value="">Select...</option>
-            <option value="Male">Male</option>
-            <option value="Female">Female</option>
-          </select>
-        </div>
-        <div class="field">
-          <label>First name</label>
-          <input id="fname" class="input" placeholder="First name">
-        </div>
-        <div class="field">
-          <label>Last name</label>
-          <input id="lname" class="input" placeholder="Last name">
-        </div>
-        <div class="field">
-          <label>Email *</label>
-          <input id="email" class="input" placeholder="name@example.com">
-        </div>
-        <div class="field">
-          <label>Password *</label>
-          <input id="pass" class="input" type="password" placeholder="Min 8 chars, uppercase, lowercase, number, special char">
-        </div>
-        <button class="btn btn-primary btn-block" onclick="register()">Register</button>
-        <p>Already have an account? <a href="#" onclick="renderLogin()">Sign in</a></p>
-      </div>
-    </div>
-  `;
+  clearError();
+  app.innerHTML = `<div class="auth-page"><div class="auth-card"><div class="brand"><div><div class="brand-title forum-word">Forum</div><div class="brand-sub">Create your professional profile.</div></div></div><h2 class="auth-title">Create account</h2><div id="statusBanner" class="status-banner-host"></div><div class="field"><label>Nickname *</label><input id="nick" class="input" placeholder="Your public name"></div><div class="field"><label>Age *</label><input id="age" class="input" type="number" min="13" max="120" placeholder="18"></div><div class="field"><label>Gender *</label><select id="gender" class="input"><option value="">Select...</option><option value="Male">Male</option><option value="Female">Female</option></select></div><div class="field"><label>First name *</label><input id="fname" class="input" placeholder="First name"></div><div class="field"><label>Last name *</label><input id="lname" class="input" placeholder="Last name"></div><div class="field"><label>Email *</label><input id="email" class="input" placeholder="name@example.com"></div><div class="field"><label>Password *</label><input id="pass" class="input" type="password" placeholder="Min 8 chars, uppercase, lowercase, number, special char"></div><button class="btn btn-primary btn-block" onclick="register()">Register</button><p>Already have an account? <a href="#" onclick="renderLogin(); return false;">Sign in</a></p></div></div>`;
+}
+
+function getLayoutClasses() {
+  const classes = ["layout"];
+  if (!isCategoryPanelOpen) classes.push("categories-collapsed");
+  if (!isMessagesPanelOpen) classes.push("messages-collapsed");
+  return classes;
+}
+
+function unreadNotificationsCount() { return notifications.filter((item) => !item.read).length; }
+
+function formatNotification(notification) {
+  if (notification.type === "comment") return `${notification.actor} commented on your post.`;
+  if (notification.comment_id) return `${notification.actor} liked your comment.`;
+  return `${notification.actor} liked your post.`;
+}
+
+function renderNotifications() {
+  const tray = document.getElementById("notificationsTray");
+  const button = document.querySelector(".notification-btn");
+  if (button) button.innerHTML = `Notifications ${unreadNotificationsCount() ? `<span class="notification-badge">${unreadNotificationsCount()}</span>` : ""}`;
+  if (!tray) return;
+  tray.classList.toggle("open", isNotificationsOpen);
+  if (!isNotificationsOpen) { tray.innerHTML = ""; return; }
+  tray.innerHTML = !notifications.length
+    ? `<div class="notifications-card"><div class="empty">No notifications yet.</div></div>`
+    : `<div class="notifications-card">${notifications.map((n) => `<button class="notification-item ${n.read ? "" : "unread"}" onclick="markNotificationRead('${n.id}')"><div class="notification-title">${escapeHtml(formatNotification(n))}</div><div class="notification-time">${escapeHtml(formatMessageTime(n.created_at))}</div></button>`).join("")}</div>`;
 }
 
 async function renderForum() {
-  // Fetch categories first
-  await loadCategories();
-  const layoutClasses = ["layout"];
-  if (!isCategoryPanelOpen) layoutClasses.push("categories-collapsed");
-  if (!isMessagesPanelOpen) layoutClasses.push("messages-collapsed");
-  
-  app.innerHTML = `
-    <header class="topbar">
-      <nav class="nav">
-        <div class="brand-inline">
-          <span class="forum-word">Forum</span>
-        </div>
-        <div class="nav-actions">
-          <div class="user-chip">Welcome, ${currentUser.nickname}</div>
-          <button class="btn btn-ghost" onclick="logout()">Logout</button>
-        </div>
-      </nav>
-    </header>
-    <main id="forumLayout" class="${layoutClasses.join(" ")}">
-      <aside id="categoryPanel" class="panel category-panel-wrap ${isCategoryPanelOpen ? "" : "collapsed"}">
-        <div class="panel-header">
-          <div>
-            <h2>Categories</h2>
-            <div class="muted">Filter community posts</div>
-          </div>
-          <button
-            class="btn btn-ghost category-toggle-btn"
-            aria-label="${isCategoryPanelOpen ? "Close categories" : "Open categories"}"
-            aria-expanded="${isCategoryPanelOpen ? "true" : "false"}"
-            onclick="toggleCategoryPanel()"
-          >
-            <span class="filter-icon" aria-hidden="true">
-              <span></span>
-              <span></span>
-              <span></span>
-            </span>
-          </button>
-        </div>
-        <div id="categoryFilters" class="category-filters"></div>
-      </aside>
-      <section class="panel forum-panel">
-        <div class="forum-content">
-          <div class="panel-header">
-            <div>
-              <h2>Start a Post</h2>
-              <p>Share updates, questions, or ideas with the community.</p>
-            </div>
-          </div>
-          <div class="composer">
-            <select id="postCategory" class="input">
-              <option value="">Select Category</option>
-              ${categories.map(c => `<option value="${c.name}">${c.name}</option>`).join("")}
-            </select>
-            <input id="postTitle" class="input" placeholder="Post Title">
-            <textarea id="postContent" class="input textarea" placeholder="Write something thoughtful..."></textarea>
-            <div class="composer-actions">
-              <button class="btn btn-primary" onclick="createPost()">Publish</button>
-            </div>
-          </div>
-          <div class="panel-header">
-            <div>
-              <h2>Community Feed</h2>
-              <div class="muted">Latest discussions from your network.</div>
-            </div>
-          </div>
-          <div id="feed" class="feed"></div>
-        </div>
-      </section>
-      <aside id="messagesPanel" class="panel chat-panel ${isMessagesPanelOpen ? "" : "collapsed"}">
-        <div class="panel-header">
-          <div>
-            <h2>Messages</h2>
-            <div class="muted">Private conversations</div>
-          </div>
-          <button
-            class="btn btn-ghost messages-toggle-btn"
-            aria-label="${isMessagesPanelOpen ? "Close messages" : "Open messages"}"
-            aria-expanded="${isMessagesPanelOpen ? "true" : "false"}"
-            onclick="toggleMessagesPanel()"
-          >
-            <span class="messages-icon" aria-hidden="true"></span>
-          </button>
-        </div>
-        <div class="chat-shell">
-          <div class="chat-sidebar" id="chatSidebar"></div>
-          <div class="chat-window" id="chatWindow"></div>
-        </div>
-      </aside>
-    </main>
-  `;
+  const categoriesResult = await loadCategories();
+  if (!categoriesResult.ok) return handlePageError(categoriesResult, "Could not load categories.");
 
+  app.innerHTML = `<header class="topbar"><nav class="nav"><div class="brand-inline"><span class="forum-word">Forum</span></div><div class="nav-actions"><button class="btn btn-ghost notification-btn" onclick="toggleNotifications()">Notifications</button><div class="user-chip">Welcome, ${escapeHtml(currentUser.nickname || "User")}</div><button class="btn btn-ghost" onclick="logout()">Logout</button></div></nav><div id="notificationsTray" class="notifications-tray ${isNotificationsOpen ? "open" : ""}"></div></header><main id="forumLayout" class="${getLayoutClasses().join(" ")}"><aside id="categoryPanel" class="panel category-panel-wrap ${isCategoryPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Categories</h2><div class="muted">Filter community posts</div></div><button class="btn btn-ghost category-toggle-btn" aria-expanded="${isCategoryPanelOpen}" onclick="toggleCategoryPanel()"><span class="filter-icon" aria-hidden="true"><span></span><span></span><span></span></span></button></div><div id="categoryFilters" class="category-filters"></div></aside><section class="panel forum-panel"><div class="forum-content"><div id="statusBanner" class="status-banner-host"></div><div class="panel-header"><div><h2>Start a Post</h2><p>Share updates, questions, or ideas with the community.</p></div></div><div class="composer"><select id="postCategory" class="input"><option value="">Select Category</option>${categories.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")}</select><input id="postTitle" class="input" placeholder="Post Title"><textarea id="postContent" class="input textarea" placeholder="Write something thoughtful..."></textarea><div class="composer-actions"><button class="btn btn-primary" onclick="createPost()">Publish</button></div></div><div class="panel-header"><div><h2>${currentPost ? "Post Details" : "Community Feed"}</h2><div class="muted">${currentPost ? "Read the discussion and join in." : "Latest discussions from your network."}</div></div></div><div id="feed" class="feed"></div></div></section><aside id="messagesPanel" class="panel chat-panel ${isMessagesPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Messages</h2><div class="muted">Private conversations</div></div><button class="btn btn-ghost messages-toggle-btn" aria-expanded="${isMessagesPanelOpen}" onclick="toggleMessagesPanel()"><span class="messages-icon" aria-hidden="true"></span></button></div><div class="chat-shell"><div class="chat-sidebar" id="chatSidebar"></div><div class="chat-window" id="chatWindow"></div></div></aside></main>`;
+
+  renderActiveBanner();
   renderCategoryFilters();
-  
-  await loadPosts();
+  renderNotifications();
+
+  const postsResult = await loadPosts();
+  if (!postsResult.ok) return handlePageError(postsResult, "Could not load posts.");
+  if (currentPost) currentPost = posts.find((post) => post.id === currentPost.id) || null;
   renderFeed();
   connectWebSocket();
-  await loadChatUsers();
-  stopLiveSync();
-  if (chatUsersRefreshTimer) clearInterval(chatUsersRefreshTimer);
-  chatUsersRefreshTimer = setInterval(loadChatUsers, 5000);
-  postsRefreshTimer = setInterval(refreshPostsLive, 4000);
-  categoriesRefreshTimer = setInterval(refreshCategoriesLive, 12000);
+  const chatUsersResult = await loadChatUsers();
+  if (!chatUsersResult.ok) setError(chatUsersResult.error, "Chat unavailable");
+  const notificationsResult = await loadNotifications();
+  if (!notificationsResult.ok) setError(notificationsResult.error, "Notifications unavailable");
+  startLiveSync();
 }
 
-// Auth functions
-async function register() {
-  const user = {
-    nickname: document.getElementById("nick").value,
-    email: document.getElementById("email").value,
-    password: document.getElementById("pass").value,
-    first_name: document.getElementById("fname").value,
-    last_name: document.getElementById("lname").value,
-    age: parseInt(document.getElementById("age").value) || 0,
-    gender: document.getElementById("gender").value,
-  };
-
-  // Basic validation
-  if (!user.nickname || !user.email || !user.password) {
-    alert("Please fill in required fields (nickname, email, password)");
-    return;
+function handlePageError(result, fallbackMessage) {
+  if (result.status === 401) {
+    currentUser = null;
+    return renderFatalPage("Session expired", result.error || fallbackMessage);
   }
-
-  const result = await apiRequest("/register", "POST", user);
-  
-  if (result.ok) {
-    alert("Registration successful! Please login.");
-    renderLogin();
-  } else {
-    alert("Registration failed: " + (result.data.error || result.data));
-  }
-}
-
-async function login() {
-  const userInput = document.getElementById("loginUser").value;
-  const pass = document.getElementById("loginPass").value;
-
-  if (!userInput || !pass) {
-    alert("Please enter username/email and password");
-    return;
-  }
-
-  const result = await apiRequest("/login", "POST", {
-    identifier: userInput,
-    password: pass,
-  });
-
-  if (result.ok) {
-    // Fetch user profile to get nickname
-    const profileResult = await apiRequest("/profile", "GET");
-    if (profileResult.ok && profileResult.data) {
-      currentUser = profileResult.data;
-    } else {
-      // Fallback to using the login input as nickname
-      currentUser = { nickname: userInput };
-    }
-    renderForum();
-  } else {
-    alert("Login failed: " + (result.data.error || result.data));
-  }
-}
-
-async function logout() {
-  // Close WebSocket
-  if (ws) {
-    ws.close();
-    ws = null;
-  }
-  if (chatUsersRefreshTimer) {
-    clearInterval(chatUsersRefreshTimer);
-    chatUsersRefreshTimer = null;
-  }
-  stopLiveSync();
-  
-  // Clear session
-  await apiRequest("/logout", "POST");
-  currentUser = null;
-  chatUsers = [];
-  selectedChatUserId = null;
-  chatMessages = {};
-  chatOffsets = {};
-  chatHasMore = {};
-  chatLoading = {};
-  Object.values(typingTimeouts).forEach((timer) => clearTimeout(timer));
-  typingTimeouts = {};
-  typingThrottleUntil = 0;
-  renderLogin();
+  renderFatalPage("Unable to load forum", result.error || fallbackMessage, "Try again", "init()");
 }
 
 function stopLiveSync() {
-  if (postsRefreshTimer) {
-    clearInterval(postsRefreshTimer);
-    postsRefreshTimer = null;
-  }
-  if (categoriesRefreshTimer) {
-    clearInterval(categoriesRefreshTimer);
-    categoriesRefreshTimer = null;
-  }
+  if (postsRefreshTimer) clearInterval(postsRefreshTimer);
+  if (categoriesRefreshTimer) clearInterval(categoriesRefreshTimer);
+  if (notificationsRefreshTimer) clearInterval(notificationsRefreshTimer);
+  if (chatUsersRefreshTimer) clearInterval(chatUsersRefreshTimer);
+  postsRefreshTimer = categoriesRefreshTimer = notificationsRefreshTimer = chatUsersRefreshTimer = null;
 }
 
-async function refreshPostsLive() {
-  if (!currentUser) return;
-  const before = JSON.stringify(posts || []);
-  await loadPosts();
-  const after = JSON.stringify(posts || []);
-  if (before !== after && !currentPost) {
-    renderFeed();
-  }
+function startLiveSync() {
+  stopLiveSync();
+  postsRefreshTimer = setInterval(refreshPostsLive, 5000);
+  categoriesRefreshTimer = setInterval(refreshCategoriesLive, 15000);
+  notificationsRefreshTimer = setInterval(loadNotifications, 7000);
+  chatUsersRefreshTimer = setInterval(loadChatUsers, 5000);
 }
 
-async function refreshCategoriesLive() {
-  if (!currentUser) return;
-  const before = JSON.stringify(categories || []);
-  await loadCategories();
-  const after = JSON.stringify(categories || []);
-  if (before !== after) {
-    renderCategoryFilters();
+async function register() {
+  clearError();
+  const user = {
+    nickname: document.getElementById("nick").value.trim(),
+    email: document.getElementById("email").value.trim(),
+    password: document.getElementById("pass").value,
+    first_name: document.getElementById("fname").value.trim(),
+    last_name: document.getElementById("lname").value.trim(),
+    age: parseInt(document.getElementById("age").value, 10),
+    gender: document.getElementById("gender").value,
+  };
+  if (!user.nickname || !user.email || !user.password || !user.first_name || !user.last_name || !user.gender || !Number.isFinite(user.age)) {
+    return setError("Please complete every required registration field.", "Missing information", "warning");
   }
+  const result = await apiRequest("/register", "POST", user);
+  if (!result.ok) return setError(result.error, "Registration failed");
+  renderLogin();
+  setError("Registration successful. You can sign in now.", "Account created", "success");
 }
 
-// Categories
+async function login() {
+  clearError();
+  const identifier = document.getElementById("loginUser").value.trim();
+  const password = document.getElementById("loginPass").value;
+  if (!identifier || !password) return setError("Please enter your nickname or email and password.", "Missing credentials", "warning");
+  const result = await apiRequest("/login", "POST", { identifier, password });
+  if (!result.ok) return setError(result.error, "Login failed");
+  const profileResult = await apiRequest("/profile", "GET");
+  if (!profileResult.ok) return handlePageError(profileResult, "We could not load your profile after login.");
+  currentUser = profileResult.data;
+  clearError();
+  await renderForum();
+}
+
+async function logout() {
+  if (ws) { ws.close(); ws = null; }
+  stopLiveSync();
+  await apiRequest("/logout", "POST");
+  currentUser = null; posts = []; currentPost = null; notifications = [];
+  chatUsers = []; chatMessages = {}; chatOffsets = {}; chatHasMore = {}; chatLoading = {}; typingTimeouts = {}; typingThrottleByUser = {};
+  renderLogin();
+}
+
 async function loadCategories() {
   const result = await apiRequest("/categories", "GET");
-  if (result.ok && result.data) {
-    categories = Array.isArray(result.data) ? [...result.data] : [];
-
-    const generalIndex = categories.findIndex(
-      (c) => c && typeof c.name === "string" && c.name.trim().toLowerCase() === "general"
-    );
-
-    if (generalIndex > 0) {
-      const [generalCategory] = categories.splice(generalIndex, 1);
-      categories.unshift(generalCategory);
-    }
-  }
+  if (result.ok && Array.isArray(result.data)) categories = [...result.data];
+  return result;
 }
 
-// Posts
 async function loadPosts() {
   const result = await apiRequest("/posts", "GET");
-  if (result.ok && result.data) {
-    posts = result.data;
-  }
+  if (!result.ok) return result;
+  posts = Array.isArray(result.data) ? result.data : [];
+  await Promise.all(posts.map((post) => loadPostReactionCount(post.id)));
+  return result;
 }
 
-async function createPost() {
-  const title = document.getElementById("postTitle").value.trim();
-  const content = document.getElementById("postContent").value.trim();
-  const category = document.getElementById("postCategory").value;
+async function refreshPostsLive() { if (currentUser) { const result = await loadPosts(); if (result.ok && !currentPost) renderFeed(); } }
+async function refreshCategoriesLive() { if (currentUser) { const result = await loadCategories(); if (result.ok) renderCategoryFilters(); } }
 
-  if (!title || !content) {
-    alert("Please enter a title and content");
-    return;
-  }
-
-  const postData = {
-    title: title,
-    content: content,
-    categories: category ? [category] : [],
-  };
-
-  const result = await apiRequest("/posts", "POST", postData);
-
-  if (result.ok) {
-    // Clear form
-    document.getElementById("postTitle").value = "";
-    document.getElementById("postContent").value = "";
-    document.getElementById("postCategory").value = "";
-    
-    // Reload posts
-    await loadPosts();
-    renderFeed();
-  } else {
-    alert("Failed to create post: " + (result.data.error || result.data));
-  }
+async function loadNotifications() {
+  const result = await apiRequest("/notifications", "GET");
+  if (result.ok && Array.isArray(result.data)) { notifications = result.data; renderNotifications(); }
+  return result;
 }
 
-async function deletePost(postId) {
-  if (!confirm("Are you sure you want to delete this post?")) {
-    return;
-  }
+function toggleNotifications() { isNotificationsOpen = !isNotificationsOpen; renderNotifications(); }
 
-  let result = await apiRequest(`/posts/${encodeURIComponent(postId)}`, "DELETE");
-  if (!result.ok) {
-    // Fallback for handlers that expect query parameter style.
-    result = await apiRequest(`/posts?post_id=${encodeURIComponent(postId)}`, "DELETE");
-  }
-  
-  if (result.ok) {
-    await loadPosts();
-    renderFeed();
-  } else {
-    alert("Failed to delete post: " + (result.data.error || result.data));
-  }
-}
-
-function renderFeed() {
-  const feed = document.getElementById("feed");
-  if (!feed) return;
-
-  const filteredPosts = getFilteredPosts();
-
-  if (!filteredPosts || filteredPosts.length === 0) {
-    const categoryLabel = selectedFeedCategory === "all" ? "all categories" : selectedFeedCategory;
-    feed.innerHTML = `
-      <div class="empty">No posts found for ${escapeHtml(categoryLabel)}.</div>
-    `;
-    return;
-  }
-  
-  feed.innerHTML = filteredPosts.map((p) => `
-    <div class="card post-card">
-      <div class="post-head">
-        <span class="chip">${p.categories ? p.categories.join(", ") : "General"}</span>
-        <span class="meta">by ${p.author || "Unknown"}</span>
-      </div>
-      <h3>${escapeHtml(p.title)}</h3>
-      <p>${escapeHtml(p.content)}</p>
-      <div class="post-actions">
-        <button class="btn btn-ghost" onclick="viewPost('${p.id}')">View Comments</button>
-        ${p.user_id === currentUser?.id ? `<button class="btn btn-ghost" onclick="deletePost('${p.id}')">Delete</button>` : ""}
-      </div>
-    </div>
-  `).join("");
-}
-
-function getFilteredPosts() {
-  if (!Array.isArray(posts)) return [];
-  if (selectedFeedCategory === "all") return posts;
-
-  const selected = selectedFeedCategory.toLowerCase();
-  return posts.filter((post) => {
-    if (!Array.isArray(post.categories) || post.categories.length === 0) {
-      return selected === "general";
-    }
-    return post.categories.some((cat) => (cat || "").toLowerCase() === selected);
-  });
+async function markNotificationRead(id) {
+  const result = await apiRequest(`/notifications/read?id=${encodeURIComponent(id)}`, "POST");
+  if (!result.ok) return setError(result.error, "Notification update failed");
+  notifications = notifications.map((item) => item.id === id ? { ...item, read: true } : item);
+  renderNotifications();
 }
 
 function renderCategoryFilters() {
   const container = document.getElementById("categoryFilters");
   if (!container) return;
-
-  const options = [
-    { key: "all", label: "All Categories" },
-    ...categories.map((c) => ({ key: c.name, label: c.name })),
-  ];
-
-  container.innerHTML = options
-    .map((opt) => {
-      const active = selectedFeedCategory.toLowerCase() === opt.key.toLowerCase();
-      return `
-        <button class="category-filter-btn ${active ? "active" : ""}" onclick='setFeedCategory(${JSON.stringify(opt.key)})'>
-          ${escapeHtml(opt.label)}
-        </button>
-      `;
-    })
-    .join("");
+  const options = [{ key: "all", label: "All Categories" }, ...categories.map((c) => ({ key: c.name, label: c.name }))];
+  container.innerHTML = options.map((opt) => `<button class="category-filter-btn ${selectedFeedCategory.toLowerCase() === opt.key.toLowerCase() ? "active" : ""}" onclick='setFeedCategory(${JSON.stringify(opt.key)})'>${escapeHtml(opt.label)}</button>`).join("");
 }
 
-function setFeedCategory(categoryName) {
-  selectedFeedCategory = (categoryName || "all").toLowerCase();
-  renderCategoryFilters();
+function setFeedCategory(categoryName) { selectedFeedCategory = (categoryName || "all").toLowerCase(); renderCategoryFilters(); renderFeed(); }
+
+function updateLayoutVisibility() {
+  const layout = document.getElementById("forumLayout");
+  const categoryPanel = document.getElementById("categoryPanel");
+  const messagesPanel = document.getElementById("messagesPanel");
+  if (!layout || !categoryPanel || !messagesPanel) return;
+  layout.className = getLayoutClasses().join(" ");
+  categoryPanel.classList.toggle("collapsed", !isCategoryPanelOpen);
+  messagesPanel.classList.toggle("collapsed", !isMessagesPanelOpen);
+}
+
+function toggleCategoryPanel() { isCategoryPanelOpen = !isCategoryPanelOpen; updateLayoutVisibility(); }
+function toggleMessagesPanel() { isMessagesPanelOpen = !isMessagesPanelOpen; updateLayoutVisibility(); }
+
+function getFilteredPosts() {
+  if (selectedFeedCategory === "all") return posts;
+  return posts.filter((post) => !Array.isArray(post.categories) || !post.categories.length
+    ? selectedFeedCategory === "general"
+    : post.categories.some((category) => (category || "").toLowerCase() === selectedFeedCategory));
+}
+
+function renderFeed() {
+  const feed = document.getElementById("feed");
+  if (!feed) return;
+  if (currentPost) return viewPost(currentPost.id, true);
+  const filteredPosts = getFilteredPosts();
+  if (!filteredPosts.length) return void (feed.innerHTML = `<div class="empty">No posts found for ${escapeHtml(selectedFeedCategory === "all" ? "all categories" : selectedFeedCategory)}.</div>`);
+  feed.innerHTML = filteredPosts.map((post) => {
+    const counts = postReactionCounts[post.id] || { likes: 0, dislikes: 0 };
+    return `<div class="card post-card"><div class="post-head"><span class="chip">${escapeHtml((post.categories && post.categories.join(", ")) || "General")}</span><span class="meta">by ${escapeHtml(post.author || "Unknown")}</span></div><h3>${escapeHtml(post.title)}</h3><p>${escapeHtml(post.content)}</p><div class="reaction-summary"><span>Likes: ${counts.likes || 0}</span><span>Dislikes: ${counts.dislikes || 0}</span></div><div class="post-actions split-actions"><button class="btn btn-ghost" onclick="viewPost('${post.id}')">View Comments</button>${post.user_id === currentUser?.id ? `<button class="btn btn-ghost" onclick="deletePost('${post.id}')">Delete</button>` : ""}</div></div>`;
+  }).join("");
+}
+
+async function createPost() {
+  clearError();
+  const title = document.getElementById("postTitle").value.trim();
+  const content = document.getElementById("postContent").value.trim();
+  const category = document.getElementById("postCategory").value;
+  if (!title || !content) return setError("Please enter a title and content before publishing.", "Post incomplete", "warning");
+  const result = await apiRequest("/posts", "POST", { title, content, categories: category ? [category] : [] });
+  if (!result.ok) return setError(result.error, "Could not create post");
+  document.getElementById("postTitle").value = "";
+  document.getElementById("postContent").value = "";
+  document.getElementById("postCategory").value = "";
+  clearError();
+  await loadPosts();
   renderFeed();
 }
 
-function updateLayoutVisibility() {
-  const panel = document.getElementById("categoryPanel");
-  const messagesPanel = document.getElementById("messagesPanel");
-  const layout = document.getElementById("forumLayout");
-  const categoryToggleBtn = document.querySelector(".category-toggle-btn");
-  const messagesToggleBtn = document.querySelector(".messages-toggle-btn");
-  if (!panel || !messagesPanel || !layout || !categoryToggleBtn || !messagesToggleBtn) return;
-
-  panel.classList.toggle("collapsed", !isCategoryPanelOpen);
-  messagesPanel.classList.toggle("collapsed", !isMessagesPanelOpen);
-  layout.classList.toggle("categories-collapsed", !isCategoryPanelOpen);
-  layout.classList.toggle("messages-collapsed", !isMessagesPanelOpen);
-
-  categoryToggleBtn.setAttribute("aria-label", isCategoryPanelOpen ? "Close categories" : "Open categories");
-  categoryToggleBtn.setAttribute("aria-expanded", isCategoryPanelOpen ? "true" : "false");
-  messagesToggleBtn.setAttribute("aria-label", isMessagesPanelOpen ? "Close messages" : "Open messages");
-  messagesToggleBtn.setAttribute("aria-expanded", isMessagesPanelOpen ? "true" : "false");
+async function deletePost(postId) {
+  if (!confirm("Are you sure you want to delete this post?")) return;
+  const result = await apiRequest(`/posts/${encodeURIComponent(postId)}`, "DELETE");
+  if (!result.ok) return setError(result.error, "Could not delete post");
+  if (currentPost && currentPost.id === postId) currentPost = null;
+  await loadPosts();
+  renderFeed();
 }
 
-function toggleCategoryPanel() {
-  isCategoryPanelOpen = !isCategoryPanelOpen;
-  updateLayoutVisibility();
+async function loadPostReactionCount(postId) {
+  const result = await apiRequest(`/posts/${encodeURIComponent(postId)}/reactions`, "GET");
+  if (result.ok && result.data) postReactionCounts[postId] = result.data;
 }
 
-function toggleMessagesPanel() {
-  isMessagesPanelOpen = !isMessagesPanelOpen;
-  updateLayoutVisibility();
+async function loadCommentReactionCount(commentId) {
+  const result = await apiRequest(`/comments/${encodeURIComponent(commentId)}/reactions`, "GET");
+  if (result.ok && result.data) commentReactionCounts[commentId] = result.data;
 }
 
-async function viewPost(postId) {
-  currentPost = posts.find(p => p.id === postId);
-  if (!currentPost) return;
-
-  // Fetch comments for this post
-  const result = await apiRequest(`/comments/${postId}`, "GET");
-  let comments = [];
-  if (result.ok && result.data) {
-    comments = result.data;
-  }
-
+async function viewPost(postId, skipReload = false) {
+  if (!skipReload) currentPost = posts.find((post) => post.id === postId) || null;
+  if (!currentPost) return setError("We could not find that post.", "Post unavailable");
+  const result = await apiRequest(`/comments/${encodeURIComponent(postId)}`, "GET");
+  if (!result.ok) return setError(result.error, "Could not load comments");
+  const comments = Array.isArray(result.data) ? result.data : [];
+  await Promise.all(comments.map((comment) => loadCommentReactionCount(comment.id)));
   const feed = document.getElementById("feed");
-  feed.innerHTML = `
-    <div class="card post-card">
-      <div class="post-head">
-        <span class="chip">${currentPost.categories ? currentPost.categories.join(", ") : "General"}</span>
-        <span class="meta">by ${currentPost.author || "Unknown"}</span>
-      </div>
-      <h3>${escapeHtml(currentPost.title)}</h3>
-      <p>${escapeHtml(currentPost.content)}</p>
-      <button class="btn btn-ghost" onclick="renderForum()">Back to Feed</button>
-    </div>
-    
-    <div class="card">
-      <h3>Comments</h3>
-      ${comments && comments.length > 0 
-        ? comments.map(c => `
-          <div class="message">
-            <strong>${escapeHtml(c.author || "Unknown")}:</strong> ${escapeHtml(c.content)}
-          </div>
-        `).join("")
-        : `<div class="empty">No comments yet.</div>`
-      }
-      
-      <div class="field">
-        <label>Add a comment</label>
-        <input id="commentInput" class="input" placeholder="Write a comment...">
-      </div>
-      <div class="post-actions">
-        <button class="btn btn-primary" onclick="addComment('${postId}')">Comment</button>
-      </div>
-    </div>
-  `;
+  if (!feed) return;
+  feed.innerHTML = `<div class="card post-card"><div class="post-head"><span class="chip">${escapeHtml((currentPost.categories && currentPost.categories.join(", ")) || "General")}</span><span class="meta">by ${escapeHtml(currentPost.author || "Unknown")}</span></div><h3>${escapeHtml(currentPost.title)}</h3><p>${escapeHtml(currentPost.content)}</p><div class="post-actions"><button class="btn btn-ghost" onclick="backToFeed()">Back to Feed</button></div></div><div class="card"><h3>Comments</h3><div class="comments-stack">${comments.length ? comments.map(renderCommentCard).join("") : `<div class="empty">No comments yet.</div>`}</div><div class="field"><label>Add a comment</label><textarea id="commentInput" class="input textarea" placeholder="Write a comment..."></textarea></div><div class="post-actions"><button class="btn btn-primary" onclick="addComment('${postId}')">Comment</button></div></div>`;
+}
+
+function backToFeed() { currentPost = null; renderFeed(); }
+
+function renderCommentCard(comment) {
+  const counts = commentReactionCounts[comment.id] || { likes: 0, dislikes: 0 };
+  return `<div class="message comment-card"><div class="comment-meta-row"><strong>${escapeHtml(comment.author || "Unknown")}</strong><span class="meta">${escapeHtml(formatMessageTime(comment.created_at))}</span></div><div>${escapeHtml(comment.content)}</div><div class="comment-actions"><button class="btn btn-ghost btn-small" onclick="reactToComment('${comment.id}', 'like')">Like (${counts.likes || 0})</button><button class="btn btn-ghost btn-small" onclick="reactToComment('${comment.id}', 'dislike')">Dislike (${counts.dislikes || 0})</button></div></div>`;
 }
 
 async function addComment(postId) {
-  const content = document.getElementById("commentInput").value.trim();
-  
-  if (!content) {
-    alert("Please enter a comment");
-    return;
-  }
+  clearError();
+  const input = document.getElementById("commentInput");
+  const content = input ? input.value.trim() : "";
+  if (!content) return setError("Please enter a comment before posting.", "Comment empty", "warning");
+  const result = await apiRequest("/comments/", "POST", { post_id: postId, content });
+  if (!result.ok) return setError(result.error, "Could not add comment");
+  clearError();
+  await loadNotifications();
+  await viewPost(postId);
+}
 
-  const result = await apiRequest("/comments/", "POST", {
-    post_id: postId,
-    content: content,
-  });
-
-  if (result.ok) {
-    // Reload the post view to show new comment
-    viewPost(postId);
-  } else {
-    alert("Failed to add comment: " + (result.data.error || result.data));
+async function reactToComment(commentId, reaction) {
+  clearError();
+  const result = await apiRequest(`/comments/${encodeURIComponent(commentId)}/react`, "POST", { reaction });
+  if (!result.ok) return setError(result.error, "Could not react to comment");
+  await loadCommentReactionCount(commentId);
+  if (currentPost) {
+    await loadNotifications();
+    await viewPost(currentPost.id, true);
   }
 }
 
-// WebSocket for real-time chat
 function connectWebSocket() {
+  if (ws && ws.readyState === WebSocket.OPEN) return;
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const wsUrl = `${protocol}//${window.location.host}/ws`;
-
-  ws = new WebSocket(wsUrl);
-
-  ws.onopen = () => {
-    console.log("WebSocket connected");
-  };
-
-  ws.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data);
-      handleWebSocketMessage(data);
-    } catch (e) {
-      console.log("Received:", event.data);
-    }
-  };
-
-  ws.onclose = () => {
-    console.log("WebSocket disconnected");
-    if (currentUser) {
-      setTimeout(connectWebSocket, 5000);
-    }
-  };
-
-  ws.onerror = (error) => {
-    console.error("WebSocket error:", error);
-  };
+  ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+  ws.onmessage = (event) => { try { handleWebSocketMessage(JSON.parse(event.data)); } catch { setError("We received an invalid realtime event.", "Realtime issue"); } };
+  ws.onclose = () => { if (currentUser) setTimeout(() => connectWebSocket(), 3000); };
+  ws.onerror = () => setError("Realtime chat connection is unstable. We will keep trying to reconnect.", "Chat connection", "warning");
 }
 
 function handleWebSocketMessage(data) {
-  if (data.type === "typing") {
-    handleTypingEvent(data.sender_id);
-    return;
-  }
-  if (data.type !== "message") return;
-
-  const senderId = data.sender_id;
-  if (!senderId) return;
-
-  if (!chatMessages[senderId]) chatMessages[senderId] = [];
-  chatMessages[senderId].push({
-    sender_id: senderId,
-    sender_nickname: data.sender_nickname || "Unknown",
-    content: data.content || "",
-    created_at: data.created_at || new Date().toISOString(),
-  });
-
+  if (data.type === "typing") return handleTypingEvent(data.sender_id);
+  if (data.type !== "message" || !data.sender_id) return;
+  if (!chatMessages[data.sender_id]) chatMessages[data.sender_id] = [];
+  chatMessages[data.sender_id].push({ sender_id: data.sender_id, sender_nickname: data.sender_nickname || "Unknown", content: data.content || "", created_at: data.created_at || new Date().toISOString() });
   loadChatUsers();
-
-  if (selectedChatUserId === senderId) {
-    renderChatWindow();
-    scrollChatToBottom();
-  }
+  if (selectedChatUserId === data.sender_id) { renderChatWindow(); scrollChatToBottom(); }
 }
 
 function handleTypingEvent(senderId) {
   if (!senderId) return;
-
-  if (typingTimeouts[senderId]) {
-    clearTimeout(typingTimeouts[senderId]);
-  }
-
-  typingTimeouts[senderId] = setTimeout(() => {
-    delete typingTimeouts[senderId];
-    if (selectedChatUserId === senderId) {
-      renderChatWindow();
-    }
-  }, 1600);
-
-  if (selectedChatUserId === senderId) {
-    renderChatWindow();
-  }
+  if (typingTimeouts[senderId]) clearTimeout(typingTimeouts[senderId]);
+  typingTimeouts[senderId] = setTimeout(() => { delete typingTimeouts[senderId]; if (selectedChatUserId === senderId) renderChatWindow(); }, 1800);
+  if (selectedChatUserId === senderId) renderChatWindow();
 }
 
 async function loadChatUsers() {
@@ -671,38 +352,16 @@ async function loadChatUsers() {
   if (result.ok && Array.isArray(result.data)) {
     chatUsers = result.data;
     renderChatSidebar();
-    if (selectedChatUserId && !chatUsers.some((u) => u.user_id === selectedChatUserId)) {
-      selectedChatUserId = null;
-      renderChatWindow();
-    }
+    if (selectedChatUserId && !chatUsers.some((user) => user.user_id === selectedChatUserId)) { selectedChatUserId = null; renderChatWindow(); }
   }
+  return result;
 }
 
 function renderChatSidebar() {
   const sidebar = document.getElementById("chatSidebar");
   if (!sidebar) return;
-
-  if (!chatUsers || chatUsers.length === 0) {
-    sidebar.innerHTML = `<div class="empty">No users found.</div>`;
-    return;
-  }
-
-  sidebar.innerHTML = chatUsers
-    .map((u) => {
-      const preview = u.last_message ? escapeHtml(u.last_message) : "No messages yet";
-      const statusClass = u.online ? "online" : "offline";
-      const activeClass = selectedChatUserId === u.user_id ? "active" : "";
-      return `
-        <button class="chat-user ${activeClass}" onclick="openChat('${u.user_id}')">
-          <div class="chat-user-top">
-            <span class="chat-user-name">${escapeHtml(u.nickname)}</span>
-            <span class="chat-user-status ${statusClass}">${u.online ? "Online" : "Offline"}</span>
-          </div>
-          <div class="chat-user-preview">${preview}</div>
-        </button>
-      `;
-    })
-    .join("");
+  if (!chatUsers.length) return void (sidebar.innerHTML = `<div class="empty">No users found.</div>`);
+  sidebar.innerHTML = chatUsers.map((user) => `<button class="chat-user ${selectedChatUserId === user.user_id ? "active" : ""}" onclick="openChat('${user.user_id}')"><div class="chat-user-top"><span class="chat-user-name">${escapeHtml(user.nickname)}</span><span class="chat-user-status ${user.online ? "online" : "offline"}">${user.online ? "Online" : "Offline"}</span></div><div class="chat-user-preview">${escapeHtml(user.last_message || "No messages yet")}</div></button>`).join("");
 }
 
 async function openChat(userId) {
@@ -716,203 +375,87 @@ async function openChat(userId) {
 }
 
 async function loadChatHistory(userId, reset = false) {
-  if (!userId) return;
-  if (chatLoading[userId]) return;
+  if (!userId || chatLoading[userId]) return;
   if (!reset && chatHasMore[userId] === false) return;
-
   chatLoading[userId] = true;
   const offset = reset ? 0 : (chatOffsets[userId] || 0);
   const result = await apiRequest(`/messages?user_id=${encodeURIComponent(userId)}&limit=10&offset=${offset}`, "GET");
   chatLoading[userId] = false;
-
-  if (!result.ok || !Array.isArray(result.data)) return;
-
+  if (!result.ok || !Array.isArray(result.data)) return setError(result.error || "Could not load chat history.", "Chat history");
   const incoming = result.data;
-  if (reset) {
-    chatMessages[userId] = incoming;
-  } else {
-    chatMessages[userId] = [...incoming, ...(chatMessages[userId] || [])];
-  }
-
+  chatMessages[userId] = reset ? incoming : [...incoming, ...(chatMessages[userId] || [])];
   chatOffsets[userId] = offset + incoming.length;
   chatHasMore[userId] = incoming.length === 10;
-
-  if (selectedChatUserId === userId) {
-    renderChatWindow();
-    if (reset) {
-      scrollChatToBottom();
-    }
-  }
+  if (selectedChatUserId === userId) { renderChatWindow(); if (reset) scrollChatToBottom(); }
 }
 
 function renderChatWindow() {
   const chat = document.getElementById("chatWindow");
   if (!chat) return;
-
-  if (!selectedChatUserId) {
-    chat.innerHTML = `<div class="empty">Select a user to start chatting.</div>`;
-    return;
-  }
-
-  const user = chatUsers.find((u) => u.user_id === selectedChatUserId);
+  if (!selectedChatUserId) return void (chat.innerHTML = `<div class="empty">Select a user to start chatting.</div>`);
+  const user = chatUsers.find((item) => item.user_id === selectedChatUserId);
   const messages = chatMessages[selectedChatUserId] || [];
-  const title = user ? user.nickname : "User";
   const isTyping = !!typingTimeouts[selectedChatUserId];
-
-  chat.innerHTML = `
-    <div class="chat-room">
-      <div class="chat-header">
-        <div>
-          <h3 class="chat-title">Chat with ${escapeHtml(title)}</h3>
-          <div class="chat-status">${user && user.online ? "Online now" : "Offline"}</div>
-          ${isTyping ? `<div class="chat-typing">Typing...</div>` : ""}
-        </div>
-      </div>
-      <div class="chat-messages" id="chatMessages">
-        ${messages.length
-          ? messages.map((m) => renderChatMessage(m)).join("")
-          : `<div class="empty">No messages yet.</div>`
-        }
-      </div>
-      <div class="chat-input">
-        <textarea id="chatInput" rows="1" placeholder="Type a message..." onkeydown="handleChatInputKey(event)" oninput="handleChatInputTyping()"></textarea>
-        <button class="chat-send" onclick="sendMessage()">Send</button>
-      </div>
-    </div>
-  `;
-
+  const canMessage = !!user?.online;
+  chat.innerHTML = `<div class="chat-room"><div class="chat-header"><div><h3 class="chat-title">Chat with ${escapeHtml(user?.nickname || "User")}</h3><div class="chat-status">${canMessage ? "Online now" : "Offline. You can read history, but new messages are only available for online users."}</div>${isTyping ? `<div class="chat-typing">Typing...</div>` : ""}</div></div><div class="chat-messages" id="chatMessages">${messages.length ? messages.map(renderChatMessage).join("") : `<div class="empty">No messages yet.</div>`}</div><div class="chat-input ${canMessage ? "" : "disabled"}"><textarea id="chatInput" rows="1" placeholder="${canMessage ? "Type a message..." : "This user is offline"}" ${canMessage ? "" : "disabled"} onkeydown="handleChatInputKey(event)" oninput="handleChatInputTyping()"></textarea><button class="chat-send" ${canMessage ? "" : "disabled"} onclick="sendMessage()">Send</button></div></div>`;
   attachHistoryScroll();
 }
 
 function renderChatMessage(message) {
   const isOutgoing = message.sender_id === currentUser?.id;
-  const rowClass = isOutgoing ? "outgoing" : "incoming";
-  const sender = message.sender_nickname || "Unknown";
-  const createdAt = formatMessageTime(message.created_at);
-
-  return `
-    <div class="chat-msg-row ${rowClass}">
-      <div class="chat-msg">
-        <div class="chat-msg-meta">
-          <span class="chat-msg-name">${escapeHtml(sender)}</span>
-          <span class="chat-msg-time">${escapeHtml(createdAt)}</span>
-        </div>
-        <div class="chat-msg-text">${escapeHtml(message.content || "")}</div>
-      </div>
-    </div>
-  `;
+  return `<div class="chat-msg-row ${isOutgoing ? "outgoing" : "incoming"}"><div class="chat-msg"><div class="chat-msg-meta"><span class="chat-msg-name">${escapeHtml(message.sender_nickname || "Unknown")}</span><span class="chat-msg-time">${escapeHtml(formatMessageTime(message.created_at))}</span></div><div class="chat-msg-text">${escapeHtml(message.content || "")}</div></div></div>`;
 }
 
 function attachHistoryScroll() {
   const messagesDiv = document.getElementById("chatMessages");
   if (!messagesDiv || !selectedChatUserId) return;
-
   const userId = selectedChatUserId;
   const onScroll = throttle(async () => {
-    if (messagesDiv.scrollTop > 30) return;
-    if (!chatHasMore[userId] || chatLoading[userId]) return;
-
-    const prevHeight = messagesDiv.scrollHeight;
+    if (messagesDiv.scrollTop > 30 || !chatHasMore[userId] || chatLoading[userId]) return;
+    const previousHeight = messagesDiv.scrollHeight;
     await loadChatHistory(userId, false);
     const refreshed = document.getElementById("chatMessages");
-    if (refreshed) {
-      refreshed.scrollTop = refreshed.scrollHeight - prevHeight;
-    }
+    if (refreshed) refreshed.scrollTop = refreshed.scrollHeight - previousHeight;
   }, 250);
-
   messagesDiv.addEventListener("scroll", onScroll);
 }
 
 function scrollChatToBottom() {
   const messagesDiv = document.getElementById("chatMessages");
-  if (messagesDiv) {
-    messagesDiv.scrollTop = messagesDiv.scrollHeight;
-  }
-}
-
-function sendMessage() {
-  if (!selectedChatUserId) return;
-
-  const input = document.getElementById("chatInput");
-  if (!input) return;
-
-  const msg = input.value.trim();
-  if (!msg) return;
-
-  if (!ws || ws.readyState !== WebSocket.OPEN) {
-    alert("Chat connection is not ready yet. Please try again.");
-    return;
-  }
-
-  if (!chatMessages[selectedChatUserId]) chatMessages[selectedChatUserId] = [];
-  chatMessages[selectedChatUserId].push({
-    sender_id: currentUser.id,
-    sender_nickname: currentUser.nickname,
-    content: msg,
-    created_at: new Date().toISOString(),
-  });
-  renderChatWindow();
-  scrollChatToBottom();
-
-  ws.send(JSON.stringify({
-    type: "message",
-    receiver_id: selectedChatUserId,
-    content: msg,
-  }));
-
-  input.value = "";
-  loadChatUsers();
+  if (messagesDiv) messagesDiv.scrollTop = messagesDiv.scrollHeight;
 }
 
 function handleChatInputTyping() {
-  if (!selectedChatUserId || !ws || ws.readyState !== WebSocket.OPEN) return;
+  const input = document.getElementById("chatInput");
+  if (!selectedChatUserId || !input || !input.value.trim() || !ws || ws.readyState !== WebSocket.OPEN) return;
   const now = Date.now();
-  if (now < typingThrottleUntil) return;
-  typingThrottleUntil = now + 900;
-
-  ws.send(JSON.stringify({
-    type: "typing",
-    receiver_id: selectedChatUserId,
-  }));
+  if (now < (typingThrottleByUser[selectedChatUserId] || 0)) return;
+  typingThrottleByUser[selectedChatUserId] = now + 900;
+  ws.send(JSON.stringify({ type: "typing", receiver_id: selectedChatUserId }));
 }
 
-function handleChatInputKey(event) {
-  if (event.key !== "Enter") return;
-  if (event.shiftKey) return;
+function handleChatInputKey(event) { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendMessage(); } }
 
-  event.preventDefault();
-  sendMessage();
-}
-
-// Utility functions
-function escapeHtml(text) {
-  if (!text) return "";
-  const div = document.createElement("div");
-  div.textContent = text;
-  return div.innerHTML;
-}
-
-function formatMessageTime(value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString([], {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+function sendMessage() {
+  const user = chatUsers.find((item) => item.user_id === selectedChatUserId);
+  if (!user?.online) return setError("New messages can only be sent to users who are online.", "User offline", "warning");
+  const input = document.getElementById("chatInput");
+  const message = input ? input.value.trim() : "";
+  if (!message) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return setError("Chat connection is not ready yet. Please try again.", "Chat unavailable");
+  if (!chatMessages[selectedChatUserId]) chatMessages[selectedChatUserId] = [];
+  chatMessages[selectedChatUserId].push({ sender_id: currentUser.id, sender_nickname: currentUser.nickname, content: message, created_at: new Date().toISOString() });
+  ws.send(JSON.stringify({ type: "message", receiver_id: selectedChatUserId, content: message }));
+  input.value = "";
+  renderChatWindow();
+  scrollChatToBottom();
+  loadChatUsers();
 }
 
 function throttle(fn, wait) {
-  let lastRun = 0;
-  let timeoutId = null;
-
+  let lastRun = 0, timeoutId = null;
   return (...args) => {
-    const now = Date.now();
-    const remaining = wait - (now - lastRun);
-
+    const now = Date.now(), remaining = wait - (now - lastRun);
     if (remaining <= 0) {
       if (timeoutId) clearTimeout(timeoutId);
       timeoutId = null;
@@ -920,30 +463,32 @@ function throttle(fn, wait) {
       fn(...args);
       return;
     }
-
-    if (!timeoutId) {
-      timeoutId = setTimeout(() => {
-        lastRun = Date.now();
-        timeoutId = null;
-        fn(...args);
-      }, remaining);
-    }
+    if (!timeoutId) timeoutId = setTimeout(() => { lastRun = Date.now(); timeoutId = null; fn(...args); }, remaining);
   };
 }
 
-// Initialize - check if user is already logged in
-async function init() {
-  // Try to fetch profile to check if logged in
-  const result = await apiRequest("/profile", "GET");
-  
-  if (result.ok && result.data) {
-    currentUser = result.data;
-    renderForum();
-  } else {
-    renderLogin();
-  }
+function escapeHtml(text) {
+  const div = document.createElement("div");
+  div.textContent = text == null ? "" : String(text);
+  return div.innerHTML;
 }
 
-// Start the app
-init();
+function formatMessageTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
 
+async function init() {
+  clearError();
+  const result = await apiRequest("/profile", "GET");
+  if (result.ok && result.data) {
+    currentUser = result.data;
+    return renderForum();
+  }
+  if (result.status !== 401) return renderFatalPage("Could not start the forum", result.error || "Please try again.", "Try again", "init()");
+  renderLogin();
+}
+
+init();

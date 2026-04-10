@@ -40,7 +40,6 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID, err := session.CheckSession(r)
-
 	if err != nil || userID == "" {
 		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
 		return
@@ -52,7 +51,8 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	postID := input.PostID
+	postID := strings.TrimSpace(input.PostID)
+	reaction := strings.TrimSpace(input.Reaction)
 
 	var exists bool
 	err = database.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM posts WHERE id = ?)`, postID).Scan(&exists)
@@ -61,11 +61,11 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if input.Reaction != "like" && input.Reaction != "dislike" {
+	if reaction != "like" && reaction != "dislike" {
 		http.Error(w, `{"error":"Invalid reaction type"}`, http.StatusBadRequest)
 		return
 	}
-	// Transaction for safety
+
 	tx, err := database.DB.Begin()
 	if err != nil {
 		http.Error(w, `{"error":"Database error"}`, http.StatusInternalServerError)
@@ -74,79 +74,44 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 
 	var existing string
-	err = tx.QueryRow(`SELECT reaction FROM post_reactions WHERE user_id=? AND post_id=?`, userID, postID).Scan(&existing)
+	err = tx.QueryRow(`SELECT reaction FROM post_reactions WHERE user_id = ? AND post_id = ?`, userID, postID).Scan(&existing)
 	if err != nil && err != sql.ErrNoRows {
 		http.Error(w, `{"error":"Database error"}`, http.StatusInternalServerError)
 		return
 	}
 
-	if err == sql.ErrNoRows {
-		// No existing → INSERT
+	status := "updated"
+	switch {
+	case err == sql.ErrNoRows:
 		_, err = tx.Exec(`INSERT INTO post_reactions (id, user_id, post_id, reaction) VALUES (?, ?, ?, ?)`,
-			uuid.New().String(), userID, postID, input.Reaction)
-		if err != nil {
-			http.Error(w, `{"error":"Failed to insert reaction"}`, http.StatusInternalServerError)
-			return
-		}
-		tx.Commit()
-		w.Write([]byte(`{"status":"added"}`))
-		return
+			uuid.New().String(), userID, postID, reaction)
+		status = "added"
+	case existing == reaction:
+		_, err = tx.Exec(`DELETE FROM post_reactions WHERE user_id = ? AND post_id = ?`, userID, postID)
+		status = "removed"
+	default:
+		_, err = tx.Exec(`UPDATE post_reactions SET reaction = ? WHERE user_id = ? AND post_id = ?`, reaction, userID, postID)
 	}
-
-	if existing == input.Reaction {
-		// Same reaction → DELETE (toggle off)
-		_, err = tx.Exec(`DELETE FROM post_reactions WHERE user_id=? AND post_id=?`, userID, postID)
-		if err != nil {
-			http.Error(w, `{"error":"Failed to remove reaction"}`, http.StatusInternalServerError)
-			return
-		}
-		tx.Commit()
-		w.Write([]byte(`{"status":"removed"}`))
-		return
-	}
-
-	// Different reaction → UPDATE
-	_, err = tx.Exec(`UPDATE post_reactions SET reaction=? WHERE user_id=? AND post_id=?`, input.Reaction, userID, postID)
 	if err != nil {
 		http.Error(w, `{"error":"Failed to update reaction"}`, http.StatusInternalServerError)
 		return
 	}
 
-	var postAuthorID string
-	err = database.DB.QueryRow(
-		"SELECT user_id FROM posts WHERE id = ?",
-		postID,
-	).Scan(&postAuthorID)
-
-	if err != nil {
-		http.Error(w, `{"error":"Post not found"}`, http.StatusBadRequest)
+	if err := tx.Commit(); err != nil {
+		http.Error(w, `{"error":"Failed to save reaction"}`, http.StatusInternalServerError)
 		return
 	}
 
-	reaction := ""
-	if userID != postAuthorID && reaction == "like" {
-		_, _ = database.DB.Exec(`
-			INSERT INTO notifications (id, user_id, actor_id, post_id, type)
-			VALUES (?, ?, ?, ?, ?)`,
-			uuid.New().String(),
-			postAuthorID,
-			userID,
-			postID,
-			"like",
-		)
+	if reaction == "like" && status != "removed" {
+		_ = maybeCreatePostLikeNotification(userID, postID)
 	}
 
-	tx.Commit()
-	w.Write([]byte(`{"status":"updated"}`))
+	w.Write([]byte(`{"status":"` + status + `"}`))
 }
-
-//return counts
 
 func GetPostReactionsHandler(w http.ResponseWriter, r *http.Request) {
 	api.GetPostReactions(w, r)
 }
-
-//-----------------------------------------comments reactions ----------------------
 
 func ReactToComment(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -155,35 +120,34 @@ func ReactToComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID, err := session.CheckSession(r)
-	if userID == "" {
+	if err != nil || userID == "" {
 		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
 
-	// Extract commentID from URL: /comments/{id}/react
 	commentID := strings.TrimPrefix(r.URL.Path, "/comments/")
 	commentID = strings.TrimSuffix(commentID, "/react")
+	commentID = strings.Trim(commentID, "/")
 
-	// Validate comment exists
 	var exists bool
-	err = database.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM comments WHERE id=?)`, commentID).Scan(&exists)
+	err = database.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM comments WHERE id = ?)`, commentID).Scan(&exists)
 	if err != nil || !exists {
 		http.Error(w, `{"error":"Comment not found"}`, http.StatusBadRequest)
 		return
 	}
 
-	// Decode reaction input
 	var input CommentReactionInput
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		http.Error(w, `{"error":"Invalid input"}`, http.StatusBadRequest)
 		return
 	}
-	if input.Reaction != "like" && input.Reaction != "dislike" {
+
+	reaction := strings.TrimSpace(input.Reaction)
+	if reaction != "like" && reaction != "dislike" {
 		http.Error(w, `{"error":"Invalid reaction type"}`, http.StatusBadRequest)
 		return
 	}
 
-	// Transaction for safety
 	tx, err := database.DB.Begin()
 	if err != nil {
 		http.Error(w, `{"error":"Database error"}`, http.StatusInternalServerError)
@@ -192,49 +156,63 @@ func ReactToComment(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 
 	var existing string
-	err = tx.QueryRow(`SELECT reaction FROM comment_reactions WHERE user_id=? AND comment_id=?`, userID, commentID).Scan(&existing)
+	err = tx.QueryRow(`SELECT reaction FROM comment_reactions WHERE user_id = ? AND comment_id = ?`, userID, commentID).Scan(&existing)
 	if err != nil && err != sql.ErrNoRows {
 		http.Error(w, `{"error":"Database error"}`, http.StatusInternalServerError)
 		return
 	}
 
-	if err == sql.ErrNoRows {
-		// No existing → INSERT
+	status := "updated"
+	switch {
+	case err == sql.ErrNoRows:
 		_, err = tx.Exec(`INSERT INTO comment_reactions (id, user_id, comment_id, reaction) VALUES (?, ?, ?, ?)`,
-			uuid.New().String(), userID, commentID, input.Reaction)
-		if err != nil {
-			http.Error(w, `{"error":"Failed to insert reaction"}`, http.StatusInternalServerError)
-			return
-		}
-		tx.Commit()
-		w.Write([]byte(`{"status":"added"}`))
-		return
+			uuid.New().String(), userID, commentID, reaction)
+		status = "added"
+	case existing == reaction:
+		_, err = tx.Exec(`DELETE FROM comment_reactions WHERE user_id = ? AND comment_id = ?`, userID, commentID)
+		status = "removed"
+	default:
+		_, err = tx.Exec(`UPDATE comment_reactions SET reaction = ? WHERE user_id = ? AND comment_id = ?`, reaction, userID, commentID)
 	}
-
-	if existing == input.Reaction {
-		// Same reaction → DELETE (toggle off)
-		_, err = tx.Exec(`DELETE FROM comment_reactions WHERE user_id=? AND comment_id=?`, userID, commentID)
-		if err != nil {
-			http.Error(w, `{"error":"Failed to remove reaction"}`, http.StatusInternalServerError)
-			return
-		}
-		tx.Commit()
-		w.Write([]byte(`{"status":"removed"}`))
-		return
-	}
-
-	// Different reaction → UPDATE
-	_, err = tx.Exec(`UPDATE comment_reactions SET reaction=? WHERE user_id=? AND comment_id=?`, input.Reaction, userID, commentID)
 	if err != nil {
 		http.Error(w, `{"error":"Failed to update reaction"}`, http.StatusInternalServerError)
 		return
 	}
 
-	tx.Commit()
-	w.Write([]byte(`{"status":"updated"}`))
+	if err := tx.Commit(); err != nil {
+		http.Error(w, `{"error":"Failed to save reaction"}`, http.StatusInternalServerError)
+		return
+	}
+
+	if reaction == "like" && status != "removed" {
+		_ = maybeCreateCommentLikeNotification(userID, commentID)
+	}
+
+	w.Write([]byte(`{"status":"` + status + `"}`))
 }
 
-// GetCommentReactionsHandler returns counts of likes/dislikes for a comment
 func GetCommentReactionsHandler(w http.ResponseWriter, r *http.Request) {
 	api.GetCommentReactions(w, r)
+}
+
+func maybeCreatePostLikeNotification(userID, postID string) error {
+	post, err := api.GetPostByID(postID)
+	if err != nil {
+		return err
+	}
+	if post == nil || post.UserID == userID {
+		return nil
+	}
+	return api.CreateNotification(post.UserID, userID, "like", postID, "")
+}
+
+func maybeCreateCommentLikeNotification(userID, commentID string) error {
+	comment, err := api.GetCommentByID(commentID)
+	if err != nil {
+		return err
+	}
+	if comment == nil || comment.UserID == userID {
+		return nil
+	}
+	return api.CreateNotification(comment.UserID, userID, "like", comment.PostID, commentID)
 }

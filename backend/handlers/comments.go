@@ -53,10 +53,15 @@ func CreateCommentHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = api.CreateComment(userID, input.PostID, input.Content)
+	commentID, err := api.CreateComment(userID, input.PostID, input.Content)
 	if err != nil {
 		http.Error(w, `{"error":"Failed to create comment"}`, http.StatusInternalServerError)
 		return
+	}
+
+	post, err := api.GetPostByID(input.PostID)
+	if err == nil && post != nil && post.UserID != userID {
+		_ = api.CreateNotification(post.UserID, userID, "comment", input.PostID, commentID)
 	}
 
 	w.WriteHeader(http.StatusCreated)

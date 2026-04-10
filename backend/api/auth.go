@@ -65,14 +65,29 @@ func ValidatePassword(password string) bool {
 
 // RegisterUser creates a new user in the database
 func RegisterUser(input RegisterInput) error {
+	input.Nickname = strings.TrimSpace(input.Nickname)
+	input.Email = strings.TrimSpace(input.Email)
+	input.FirstName = strings.TrimSpace(input.FirstName)
+	input.LastName = strings.TrimSpace(input.LastName)
+	input.Gender = strings.TrimSpace(input.Gender)
+
 	// Validate required fields
-	if input.Email == "" || input.Password == "" || input.Nickname == "" {
-		return errors.New("required fields missing")
+	if input.Email == "" || input.Password == "" || input.Nickname == "" ||
+		input.FirstName == "" || input.LastName == "" || input.Gender == "" || input.Age <= 0 {
+		return errors.New("nickname, age, gender, first name, last name, email, and password are required")
 	}
 
 	// Nickname length check
 	if len(input.Nickname) < 3 {
 		return errors.New("nickname must be at least 3 characters")
+	}
+
+	if len(input.FirstName) < 2 || len(input.LastName) < 2 {
+		return errors.New("first name and last name must be at least 2 characters")
+	}
+
+	if input.Age < 13 || input.Age > 120 {
+		return errors.New("age must be between 13 and 120")
 	}
 
 	// Email validation
