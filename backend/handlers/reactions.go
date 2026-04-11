@@ -7,6 +7,7 @@ import (
 	"real-time-forum/backend/api"
 	"real-time-forum/backend/database"
 	"real-time-forum/backend/session"
+	"real-time-forum/backend/websocket"
 	"strings"
 
 	"github.com/google/uuid"
@@ -105,6 +106,7 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 	if reaction == "like" && status != "removed" {
 		_ = maybeCreatePostLikeNotification(userID, postID)
 	}
+	broadcastPostReactionUpdate(postID, userID)
 
 	w.Write([]byte(`{"status":"` + status + `"}`))
 }
@@ -187,6 +189,7 @@ func ReactToComment(w http.ResponseWriter, r *http.Request) {
 	if reaction == "like" && status != "removed" {
 		_ = maybeCreateCommentLikeNotification(userID, commentID)
 	}
+	broadcastCommentReactionUpdate(commentID, userID)
 
 	w.Write([]byte(`{"status":"` + status + `"}`))
 }
@@ -215,4 +218,63 @@ func maybeCreateCommentLikeNotification(userID, commentID string) error {
 		return nil
 	}
 	return api.CreateNotification(comment.UserID, userID, "like", comment.PostID, commentID)
+}
+
+func broadcastPostReactionUpdate(postID, actorID string) {
+	hub := websocket.GetHub()
+	if hub == nil {
+		return
+	}
+
+	post, err := api.GetPostByID(postID)
+	if err != nil || post == nil {
+		return
+	}
+	counts := getPostReactionCounts(postID)
+	hub.SendToUsers([]string{post.UserID, actorID}, map[string]interface{}{
+		"type":      "post_reaction_updated",
+		"post_id":   postID,
+		"likes":     counts.Likes,
+		"dislikes":  counts.Dislikes,
+		"updatedBy": actorID,
+	})
+}
+
+func broadcastCommentReactionUpdate(commentID, actorID string) {
+	hub := websocket.GetHub()
+	if hub == nil {
+		return
+	}
+
+	comment, err := api.GetCommentByID(commentID)
+	if err != nil || comment == nil {
+		return
+	}
+	post, err := api.GetPostByID(comment.PostID)
+	if err != nil || post == nil {
+		return
+	}
+	counts := getCommentReactionCounts(commentID)
+	hub.SendToUsers([]string{comment.UserID, post.UserID, actorID}, map[string]interface{}{
+		"type":       "comment_reaction_updated",
+		"comment_id": commentID,
+		"post_id":    comment.PostID,
+		"likes":      counts.Likes,
+		"dislikes":   counts.Dislikes,
+		"updatedBy":  actorID,
+	})
+}
+
+func getPostReactionCounts(postID string) ReactionCount {
+	var likes, dislikes int
+	_ = database.DB.QueryRow(`SELECT COUNT(*) FROM post_reactions WHERE post_id = ? AND reaction = 'like'`, postID).Scan(&likes)
+	_ = database.DB.QueryRow(`SELECT COUNT(*) FROM post_reactions WHERE post_id = ? AND reaction = 'dislike'`, postID).Scan(&dislikes)
+	return ReactionCount{PostID: postID, Likes: likes, Dislikes: dislikes}
+}
+
+func getCommentReactionCounts(commentID string) CommentReactionCount {
+	var likes, dislikes int
+	_ = database.DB.QueryRow(`SELECT COUNT(*) FROM comment_reactions WHERE comment_id = ? AND reaction = 'like'`, commentID).Scan(&likes)
+	_ = database.DB.QueryRow(`SELECT COUNT(*) FROM comment_reactions WHERE comment_id = ? AND reaction = 'dislike'`, commentID).Scan(&dislikes)
+	return CommentReactionCount{CommentID: commentID, Likes: likes, Dislikes: dislikes}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"real-time-forum/backend/api"
+	"real-time-forum/backend/websocket"
 	"strings"
 )
 
@@ -62,6 +63,20 @@ func CreateCommentHandler(w http.ResponseWriter, r *http.Request) {
 	post, err := api.GetPostByID(input.PostID)
 	if err == nil && post != nil && post.UserID != userID {
 		_ = api.CreateNotification(post.UserID, userID, "comment", input.PostID, commentID)
+	}
+	if hub := websocket.GetHub(); hub != nil {
+		comment, commentErr := api.GetCommentByID(commentID)
+		if commentErr == nil && comment != nil {
+			recipients := []string{userID}
+			if post != nil {
+				recipients = append(recipients, post.UserID)
+			}
+			hub.SendToUsers(recipients, map[string]interface{}{
+				"type":    "comment_created",
+				"post_id": input.PostID,
+				"comment": comment,
+			})
+		}
 	}
 
 	w.WriteHeader(http.StatusCreated)

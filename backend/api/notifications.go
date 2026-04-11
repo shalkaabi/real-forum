@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"real-time-forum/backend/database"
 	"real-time-forum/backend/session"
+	"real-time-forum/backend/websocket"
 
 	"github.com/google/uuid"
 )
@@ -87,6 +88,16 @@ func CreateNotification(userID, actorID, notificationType, postID, commentID str
 		VALUES (?, ?, ?, ?, ?, ?)`,
 		id, userID, actorID, postID, commentID, notificationType,
 	)
+	if err == nil {
+		if notification, fetchErr := GetNotificationByID(id); fetchErr == nil && notification != nil {
+			if hub := websocket.GetHub(); hub != nil {
+				hub.SendToUser(userID, map[string]interface{}{
+					"type":         "notification",
+					"notification": notification,
+				})
+			}
+		}
+	}
 	return err
 }
 

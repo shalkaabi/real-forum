@@ -1,7 +1,6 @@
 package websocket
 
 import (
-	"encoding/json"
 	"log"
 	"real-time-forum/backend/database"
 	"strings"
@@ -43,13 +42,10 @@ func (c *Client) ReadPump() {
 			if msg.ReceiverID == "" {
 				continue
 			}
-			if receiver, ok := c.Hub.Clients[msg.ReceiverID]; ok {
-				response, _ := json.Marshal(map[string]string{
-					"type":      "typing",
-					"sender_id": c.UserID,
-				})
-				receiver.Send <- response
-			}
+			c.Hub.SendToUser(msg.ReceiverID, map[string]string{
+				"type":      "typing",
+				"sender_id": c.UserID,
+			})
 			continue
 		}
 
@@ -85,17 +81,20 @@ func (c *Client) ReadPump() {
 		}
 		createdAt := time.Now().UTC().Format(time.RFC3339)
 
-		// Send to receiver if online
-		if receiver, ok := c.Hub.Clients[msg.ReceiverID]; ok {
-			response, _ := json.Marshal(map[string]string{
-				"type":            "message",
-				"sender_id":       c.UserID,
-				"sender_nickname": senderNickname,
-				"content":         msg.Content,
-				"created_at":      createdAt,
-			})
-			receiver.Send <- response
-		}
+		c.Hub.SendToUser(msg.ReceiverID, map[string]string{
+			"type":            "message",
+			"sender_id":       c.UserID,
+			"sender_nickname": senderNickname,
+			"content":         msg.Content,
+			"created_at":      createdAt,
+		})
+		c.Hub.SendToUser(c.UserID, map[string]string{
+			"type":            "message_sent",
+			"receiver_id":     msg.ReceiverID,
+			"sender_nickname": senderNickname,
+			"content":         msg.Content,
+			"created_at":      createdAt,
+		})
 	}
 }
 
