@@ -2,6 +2,7 @@ package database
 
 import (
 	"log"
+	"strings"
 )
 
 // RunMigrations creates all the tables for the real-time forum project
@@ -108,7 +109,7 @@ func RunMigrations() {
     actor_id TEXT NOT NULL,        
     post_id TEXT,                 
     comment_id TEXT,              
-    type TEXT NOT NULL CHECK(type IN ('like', 'comment')),  
+    type TEXT NOT NULL CHECK(type IN ('like', 'dislike', 'comment')),  
     read INTEGER DEFAULT 0,        -- 0 = unread, 1 = read
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(user_id) REFERENCES users(id),
@@ -147,6 +148,42 @@ ON messages(sender_id, receiver_id, created_at);`,
 			log.Fatal("Migration error:", err)
 		}
 	}
+	ensureDislikeNotificationsSupported()
 
 	log.Println("Database migrations completed successfully")
+}
+
+func ensureDislikeNotificationsSupported() {
+	var tableSQL string
+	err := DB.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notifications'`).Scan(&tableSQL)
+	if err != nil || strings.Contains(tableSQL, "'dislike'") {
+		return
+	}
+
+	_, err = DB.Exec(`
+		PRAGMA foreign_keys = OFF;
+		CREATE TABLE notifications_new (
+			id TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL,
+			actor_id TEXT NOT NULL,
+			post_id TEXT,
+			comment_id TEXT,
+			type TEXT NOT NULL CHECK(type IN ('like', 'dislike', 'comment')),
+			read INTEGER DEFAULT 0,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY(user_id) REFERENCES users(id),
+			FOREIGN KEY(actor_id) REFERENCES users(id),
+			FOREIGN KEY(post_id) REFERENCES posts(id),
+			FOREIGN KEY(comment_id) REFERENCES comments(id)
+		);
+		INSERT INTO notifications_new (id, user_id, actor_id, post_id, comment_id, type, read, created_at)
+			SELECT id, user_id, actor_id, post_id, comment_id, type, read, created_at FROM notifications;
+		DROP TABLE notifications;
+		ALTER TABLE notifications_new RENAME TO notifications;
+		CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, read, created_at);
+		PRAGMA foreign_keys = ON;
+	`)
+	if err != nil {
+		log.Fatal("Notification migration error:", err)
+	}
 }

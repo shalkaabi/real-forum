@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Page Not Found</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1020;
+      --panel: rgba(255, 255, 255, 0.08);
+      --border: rgba(148, 163, 184, 0.25);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      font-family: system-ui, sans-serif;
+      color: var(--text);
+      background: radial-gradient(circle at top, rgba(56, 189, 248, 0.18), transparent 40%), linear-gradient(135deg, #0f172a, var(--bg));
+    }
+
+    main {
+      width: min(520px, 100%);
+      padding: 32px;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      background: var(--panel);
+      text-align: center;
+    }
+
+    h1 { margin: 0 0 12px; font-size: clamp(48px, 16vw, 90px); }
+    p { margin: 0 0 24px; color: var(--muted); line-height: 1.6; }
+    a {
+      display: inline-block;
+      padding: 12px 18px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #0f172a;
+      font-weight: 700;
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>404</h1>
+    <p>This page is not available.</p>
+    <a href="/">Back to Forum</a>
+  </main>
+</body>
+</html>

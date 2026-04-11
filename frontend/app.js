@@ -1,6 +1,8 @@
 const app = document.getElementById("app");
 const notificationIconSvg = `<svg class="app-icon notification-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M15 17H9m9-1V11a6 6 0 0 0-12 0v5l-2 2h16l-2-2Z"></path><path d="M10 21h4"></path></svg>`;
 const messageIconSvg = `<svg class="app-icon message-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.3 8.8 8.8 0 0 1-3.7-.8L3 20l1.4-4.3A8.1 8.1 0 0 1 3 11.5a8.4 8.4 0 0 1 9-8.3 8.4 8.4 0 0 1 9 8.3Z"></path></svg>`;
+const likeIconSvg = `<svg class="reaction-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 10v10H4V10h3Z"></path><path d="M7 10l4.3-6.5c.5-.7 1.7-.4 1.7.5v4h5.2c1.2 0 2.1 1.1 1.8 2.3l-1.4 7.1A2 2 0 0 1 16.7 19H7"></path></svg>`;
+const dislikeIconSvg = `<svg class="reaction-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 14V4H4v10h3Z"></path><path d="M7 14l4.3 6.5c.5.7 1.7.4 1.7-.5v-4h5.2c1.2 0 2.1-1.1 1.8-2.3l-1.4-7.1A2 2 0 0 0 16.7 5H7"></path></svg>`;
 
 let currentUser = null, posts = [], categories = [], currentPost = null;
 let selectedFeedCategory = "all", isCategoryPanelOpen = false, isMessagesPanelOpen = false, isNotificationsOpen = false;
@@ -69,8 +71,9 @@ function unreadNotificationsCount() { return notifications.filter((item) => !ite
 
 function formatNotification(notification) {
   if (notification.type === "comment") return `${notification.actor} commented on your post.`;
-  if (notification.comment_id) return `${notification.actor} liked your comment.`;
-  return `${notification.actor} liked your post.`;
+  const action = notification.type === "dislike" ? "disliked" : "liked";
+  if (notification.comment_id) return `${notification.actor} ${action} your comment.`;
+  return `${notification.actor} ${action} your post.`;
 }
 
 function renderNotifications() {
@@ -89,7 +92,7 @@ async function renderForum() {
   const categoriesResult = await loadCategories();
   if (!categoriesResult.ok) return handlePageError(categoriesResult, "Could not load categories.");
 
-  app.innerHTML = `<header class="topbar"><nav class="nav"><div class="brand-inline"><span class="forum-word">Forum</span></div><div class="nav-actions"><button class="btn btn-ghost notification-btn icon-btn" aria-label="Notifications" onclick="toggleNotifications()">${notificationIconSvg}</button><div class="user-chip">Welcome, ${escapeHtml(currentUser.nickname || "User")}</div><button class="btn btn-ghost" onclick="logout()">Logout</button></div></nav><div id="notificationsTray" class="notifications-tray ${isNotificationsOpen ? "open" : ""}"></div></header><main id="forumLayout" class="${getLayoutClasses().join(" ")}"><aside id="categoryPanel" class="panel category-panel-wrap ${isCategoryPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Categories</h2><div class="muted">Filter community posts</div></div><button class="btn btn-ghost category-toggle-btn" aria-expanded="${isCategoryPanelOpen}" onclick="toggleCategoryPanel()"><span class="filter-icon" aria-hidden="true"><span></span><span></span><span></span></span></button></div><div id="categoryFilters" class="category-filters"></div></aside><section class="panel forum-panel"><div class="forum-content"><div id="statusBanner" class="status-banner-host"></div><div class="panel-header"><div><h2>Start a Post</h2><p>Share updates, questions, or ideas with the community.</p></div></div><div class="composer"><select id="postCategory" class="input"><option value="">Select Category</option>${categories.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")}</select><input id="postTitle" class="input" placeholder="Post Title"><textarea id="postContent" class="input textarea" placeholder="Write something thoughtful..."></textarea><div class="composer-actions"><button class="btn btn-primary" onclick="createPost()">Publish</button></div></div><div class="panel-header"><div><h2>${currentPost ? "Post Details" : "Community Feed"}</h2><div class="muted">${currentPost ? "Read the discussion and join in." : "Latest discussions from your network."}</div></div></div><div id="feed" class="feed"></div></div></section><aside id="messagesPanel" class="panel chat-panel ${isMessagesPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Messages</h2><div class="muted">Private conversations</div></div><button class="btn btn-ghost messages-toggle-btn icon-btn" aria-expanded="${isMessagesPanelOpen}" aria-label="Messages" onclick="toggleMessagesPanel()">${messageIconSvg}</button></div><div class="chat-shell"><div class="chat-sidebar" id="chatSidebar"></div><div class="chat-window" id="chatWindow"></div></div></aside></main>`;
+  app.innerHTML = `<header class="topbar"><nav class="nav"><div class="brand-inline"><span class="forum-word">Forum</span></div><div class="nav-actions"><button class="btn btn-ghost notification-btn icon-btn" aria-label="Notifications" onclick="toggleNotifications()">${notificationIconSvg}</button><div class="user-chip"><img class="user-chip-avatar" src="/profile.png" alt="">Welcome, ${escapeHtml(currentUser.nickname || "User")}</div><button class="btn btn-ghost" onclick="logout()">Logout</button></div></nav><div id="notificationsTray" class="notifications-tray ${isNotificationsOpen ? "open" : ""}"></div></header><main id="forumLayout" class="${getLayoutClasses().join(" ")}"><aside id="categoryPanel" class="panel category-panel-wrap ${isCategoryPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Categories</h2><div class="muted">Filter community posts</div></div><button class="btn btn-ghost category-toggle-btn" aria-expanded="${isCategoryPanelOpen}" onclick="toggleCategoryPanel()"><span class="filter-icon" aria-hidden="true"><span></span><span></span><span></span></span></button></div><div id="categoryFilters" class="category-filters"></div></aside><section class="panel forum-panel"><div class="forum-content"><div id="statusBanner" class="status-banner-host"></div><div id="postComposerArea"><div class="panel-header"><div><h2>Start a Post</h2><p>Share updates, questions, or ideas with the community.</p></div></div><div class="composer"><select id="postCategory" class="input"><option value="">Select Category</option>${categories.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")}</select><input id="postTitle" class="input" placeholder="Post Title"><textarea id="postContent" class="input textarea" placeholder="Write something thoughtful..."></textarea><div class="composer-actions"><button class="btn btn-primary" onclick="createPost()">Publish</button></div></div></div><div class="panel-header"><div><h2>${currentPost ? "Post Details" : "Community Feed"}</h2><div class="muted">${currentPost ? "Read the discussion and join in." : "Latest discussions from your network."}</div></div></div><div id="feed" class="feed"></div></div></section><aside id="messagesPanel" class="panel chat-panel ${isMessagesPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Messages</h2><div class="muted">Private conversations</div></div><button class="btn btn-ghost messages-toggle-btn icon-btn" aria-expanded="${isMessagesPanelOpen}" aria-label="Messages" onclick="toggleMessagesPanel()">${messageIconSvg}</button></div><div class="chat-shell"><div class="chat-sidebar" id="chatSidebar"></div><div class="chat-window" id="chatWindow"></div></div></aside></main>`;
 
   renderActiveBanner();
   renderCategoryFilters();
@@ -210,10 +213,15 @@ function renderCategoryFilters() {
   const container = document.getElementById("categoryFilters");
   if (!container) return;
   const options = [{ key: "all", label: "All Categories" }, ...categories.map((c) => ({ key: c.name, label: c.name }))];
-  container.innerHTML = options.map((opt) => `<button class="category-filter-btn ${selectedFeedCategory.toLowerCase() === opt.key.toLowerCase() ? "active" : ""}" onclick='setFeedCategory(${JSON.stringify(opt.key)})'>${escapeHtml(opt.label)}</button>`).join("");
+  container.innerHTML = `<select class="input category-filter-select" onchange="setFeedCategory(this.value)">${options.map((opt) => `<option value="${escapeHtml(opt.key)}" ${selectedFeedCategory.toLowerCase() === opt.key.toLowerCase() ? "selected" : ""}>${escapeHtml(opt.label)}</option>`).join("")}</select><div class="category-filter-buttons">${options.map((opt) => `<button class="category-filter-btn ${selectedFeedCategory.toLowerCase() === opt.key.toLowerCase() ? "active" : ""}" onclick='setFeedCategory(${JSON.stringify(opt.key)})'>${escapeHtml(opt.label)}</button>`).join("")}</div>`;
 }
 
 function setFeedCategory(categoryName) { selectedFeedCategory = (categoryName || "all").toLowerCase(); renderCategoryFilters(); renderFeed(); }
+
+function renderReactionButton(kind, count, action) {
+  const icon = kind === "like" ? likeIconSvg : dislikeIconSvg;
+  return `<button class="reaction-btn" aria-label="${kind}" onclick="${action}">${icon}<span>${count || 0}</span></button>`;
+}
 
 function updateLayoutVisibility() {
   const layout = document.getElementById("forumLayout");
@@ -243,11 +251,12 @@ function renderFeed() {
   const feed = document.getElementById("feed");
   if (!feed) return;
   if (currentPost) return viewPost(currentPost.id, true);
+  togglePostComposer(true);
   const filteredPosts = getFilteredPosts();
   if (!filteredPosts.length) return void (feed.innerHTML = `<div class="empty">No posts found for ${escapeHtml(selectedFeedCategory === "all" ? "all categories" : selectedFeedCategory)}.</div>`);
   feed.innerHTML = filteredPosts.map((post) => {
     const counts = postReactionCounts[post.id] || { likes: 0, dislikes: 0 };
-    return `<div class="card post-card"><div class="post-head"><span class="chip">${escapeHtml((post.categories && post.categories.join(", ")) || "General")}</span><span class="meta">by ${escapeHtml(post.author || "Unknown")}</span></div><h3>${escapeHtml(post.title)}</h3><p>${escapeHtml(post.content)}</p><div class="reaction-summary"><span>Likes: ${counts.likes || 0}</span><span>Dislikes: ${counts.dislikes || 0}</span></div><div class="post-actions split-actions"><button class="btn btn-ghost" onclick="viewPost('${post.id}')">View Comments</button>${post.user_id === currentUser?.id ? `<button class="btn btn-ghost" onclick="deletePost('${post.id}')">Delete</button>` : ""}</div></div>`;
+    return `<div class="card post-card"><div class="post-head"><span class="chip">${escapeHtml((post.categories && post.categories.join(", ")) || "General")}</span><span class="meta">by ${escapeHtml(post.author || "Unknown")}</span></div><h3>${escapeHtml(post.title)}</h3><p class="post-body">${escapeHtml(post.content)}</p><div class="reaction-row">${renderReactionButton("like", counts.likes, `reactToPost('${post.id}', 'like')`)}${renderReactionButton("dislike", counts.dislikes, `reactToPost('${post.id}', 'dislike')`)}</div><div class="post-actions split-actions"><button class="btn btn-ghost" onclick="viewPost('${post.id}')">View Comments</button>${post.user_id === currentUser?.id ? `<button class="btn btn-ghost" onclick="deletePost('${post.id}')">Delete</button>` : ""}</div></div>`;
   }).join("");
 }
 
@@ -276,6 +285,15 @@ async function deletePost(postId) {
   renderFeed();
 }
 
+async function reactToPost(postId, reaction) {
+  clearError();
+  const result = await apiRequest("/reactions", "POST", { post_id: postId, reaction });
+  if (!result.ok) return setError(result.error, "Could not react to post");
+  await loadPostReactionCount(postId);
+  await loadNotifications();
+  renderFeed();
+}
+
 async function loadPostReactionCount(postId) {
   const result = await apiRequest(`/posts/${encodeURIComponent(postId)}/reactions`, "GET");
   if (result.ok && result.data) postReactionCounts[postId] = result.data;
@@ -289,20 +307,27 @@ async function loadCommentReactionCount(commentId) {
 async function viewPost(postId, skipReload = false) {
   if (!skipReload) currentPost = posts.find((post) => post.id === postId) || null;
   if (!currentPost) return setError("We could not find that post.", "Post unavailable");
+  togglePostComposer(false);
   const result = await apiRequest(`/comments/${encodeURIComponent(postId)}`, "GET");
   if (!result.ok) return setError(result.error, "Could not load comments");
   const comments = Array.isArray(result.data) ? result.data : [];
   await Promise.all(comments.map((comment) => loadCommentReactionCount(comment.id)));
   const feed = document.getElementById("feed");
   if (!feed) return;
-  feed.innerHTML = `<div class="card post-card"><div class="post-head"><span class="chip">${escapeHtml((currentPost.categories && currentPost.categories.join(", ")) || "General")}</span><span class="meta">by ${escapeHtml(currentPost.author || "Unknown")}</span></div><h3>${escapeHtml(currentPost.title)}</h3><p>${escapeHtml(currentPost.content)}</p><div class="post-actions"><button class="btn btn-ghost" onclick="backToFeed()">Back to Feed</button></div></div><div class="card"><h3>Comments</h3><div class="comments-stack">${comments.length ? comments.map(renderCommentCard).join("") : `<div class="empty">No comments yet.</div>`}</div><div class="field"><label>Add a comment</label><textarea id="commentInput" class="input textarea" placeholder="Write a comment..."></textarea></div><div class="post-actions"><button class="btn btn-primary" onclick="addComment('${postId}')">Comment</button></div></div>`;
+  const counts = postReactionCounts[currentPost.id] || { likes: 0, dislikes: 0 };
+  feed.innerHTML = `<div class="card post-card"><div class="post-head"><span class="chip">${escapeHtml((currentPost.categories && currentPost.categories.join(", ")) || "General")}</span><span class="meta">by ${escapeHtml(currentPost.author || "Unknown")}</span></div><h3>${escapeHtml(currentPost.title)}</h3><p class="post-body">${escapeHtml(currentPost.content)}</p><div class="reaction-row">${renderReactionButton("like", counts.likes, `reactToPost('${currentPost.id}', 'like')`)}${renderReactionButton("dislike", counts.dislikes, `reactToPost('${currentPost.id}', 'dislike')`)}</div><div class="post-actions"><button class="btn btn-ghost" onclick="backToFeed()">Back to Feed</button></div></div><div class="card"><h3>Comments</h3><div class="comments-stack">${comments.length ? comments.map(renderCommentCard).join("") : `<div class="empty">No comments yet.</div>`}</div><div class="field"><label>Add a comment</label><textarea id="commentInput" class="input textarea" placeholder="Write a comment..."></textarea></div><div class="post-actions"><button class="btn btn-primary" onclick="addComment('${postId}')">Comment</button></div></div>`;
 }
 
-function backToFeed() { currentPost = null; renderFeed(); }
+function togglePostComposer(show) {
+  const composer = document.getElementById("postComposerArea");
+  if (composer) composer.hidden = !show;
+}
+
+function backToFeed() { currentPost = null; togglePostComposer(true); renderFeed(); }
 
 function renderCommentCard(comment) {
   const counts = commentReactionCounts[comment.id] || { likes: 0, dislikes: 0 };
-  return `<div class="message comment-card"><div class="comment-meta-row"><strong>${escapeHtml(comment.author || "Unknown")}</strong><span class="meta">${escapeHtml(formatMessageTime(comment.created_at))}</span></div><div>${escapeHtml(comment.content)}</div><div class="comment-actions"><button class="btn btn-ghost btn-small" onclick="reactToComment('${comment.id}', 'like')">Like (${counts.likes || 0})</button><button class="btn btn-ghost btn-small" onclick="reactToComment('${comment.id}', 'dislike')">Dislike (${counts.dislikes || 0})</button></div></div>`;
+  return `<div class="message comment-card"><div class="comment-meta-row"><strong>${escapeHtml(comment.author || "Unknown")}</strong><span class="meta">${escapeHtml(formatMessageTime(comment.created_at))}</span></div><div class="comment-body">${escapeHtml(comment.content)}</div><div class="comment-actions reaction-row">${renderReactionButton("like", counts.likes, `reactToComment('${comment.id}', 'like')`)}${renderReactionButton("dislike", counts.dislikes, `reactToComment('${comment.id}', 'dislike')`)}</div></div>`;
 }
 
 async function addComment(postId) {
@@ -427,10 +452,12 @@ function renderChatSidebar() {
 
 async function openChat(userId) {
   selectedChatUserId = userId;
+  isMessagesPanelOpen = true;
   unreadChatCounts[userId] = 0;
   chatMessages[userId] = [];
   chatOffsets[userId] = 0;
   chatHasMore[userId] = true;
+  updateLayoutVisibility();
   renderChatSidebar();
   renderChatWindow();
   await loadChatHistory(userId, true);
@@ -458,8 +485,7 @@ function renderChatWindow() {
   const user = chatUsers.find((item) => item.user_id === selectedChatUserId);
   const messages = chatMessages[selectedChatUserId] || [];
   const isTyping = !!typingTimeouts[selectedChatUserId];
-  const canMessage = !!user?.online;
-  chat.innerHTML = `<div class="chat-room"><div class="chat-header"><div><h3 class="chat-title">Chat with ${escapeHtml(user?.nickname || "User")}</h3><div class="chat-status">${canMessage ? "Online now" : "Offline. You can read history, but new messages are only available for online users."}</div>${isTyping ? `<div class="chat-typing">Typing...</div>` : ""}</div></div><div class="chat-messages" id="chatMessages">${messages.length ? messages.map(renderChatMessage).join("") : `<div class="empty">No messages yet.</div>`}</div><div class="chat-input ${canMessage ? "" : "disabled"}"><textarea id="chatInput" rows="1" placeholder="${canMessage ? "Type a message..." : "This user is offline"}" ${canMessage ? "" : "disabled"} onkeydown="handleChatInputKey(event)" oninput="handleChatInputTyping()"></textarea><button class="chat-send" ${canMessage ? "" : "disabled"} onclick="sendMessage()">Send</button></div></div>`;
+  chat.innerHTML = `<div class="chat-room"><div class="chat-header"><div><h3 class="chat-title">Chat with ${escapeHtml(user?.nickname || "User")}</h3><div class="chat-status">${user?.online ? "Online now" : "Offline. Your message will be saved for later."}</div>${isTyping ? `<div class="chat-typing">Typing...</div>` : ""}</div></div><div class="chat-messages" id="chatMessages">${messages.length ? messages.map(renderChatMessage).join("") : `<div class="empty">No messages yet.</div>`}</div><div class="chat-input"><textarea id="chatInput" rows="1" placeholder="Type a message..." onkeydown="handleChatInputKey(event)" oninput="handleChatInputTyping()"></textarea><button class="chat-send" onclick="sendMessage()">Send</button></div></div>`;
   attachHistoryScroll();
 }
 
@@ -499,8 +525,6 @@ function handleChatInputTyping() {
 function handleChatInputKey(event) { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendMessage(); } }
 
 function sendMessage() {
-  const user = chatUsers.find((item) => item.user_id === selectedChatUserId);
-  if (!user?.online) return setError("New messages can only be sent to users who are online.", "User offline", "warning");
   const input = document.getElementById("chatInput");
   const message = input ? input.value.trim() : "";
   if (!message) return;

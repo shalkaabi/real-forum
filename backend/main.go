@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"net/http"
+	"os"
 	"real-time-forum/backend/api"
 	"real-time-forum/backend/database"
 	"real-time-forum/backend/handlers"
@@ -25,6 +26,14 @@ func main() {
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
 		w.Header().Set("Pragma", "no-cache")
 		w.Header().Set("Expires", "0")
+		path := "./frontend" + r.URL.Path
+		if r.URL.Path == "/" {
+			path = "./frontend/index.html"
+		}
+		if _, err := os.Stat(path); err != nil {
+			serveErrorPage(w, http.StatusNotFound)
+			return
+		}
 		fs.ServeHTTP(w, r)
 	})
 
@@ -180,6 +189,34 @@ func main() {
 	})
 
 	log.Println("Server started on :8080")
-	// Add your routes here
-	http.ListenAndServe(":8080", nil)
+	if err := http.ListenAndServe(":8080", recoverServerErrors(http.DefaultServeMux)); err != nil {
+		log.Fatal("Server failed:", err)
+	}
+}
+
+func serveErrorPage(w http.ResponseWriter, status int) {
+	page := "./frontend/500.html"
+	if status == http.StatusNotFound {
+		page = "./frontend/404.html"
+	}
+	body, err := os.ReadFile(page)
+	if err != nil {
+		http.Error(w, http.StatusText(status), status)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func recoverServerErrors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				log.Println("Recovered server error:", recovered)
+				serveErrorPage(w, http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }

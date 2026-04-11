@@ -103,8 +103,8 @@ func ReactToPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if reaction == "like" && status != "removed" {
-		_ = maybeCreatePostLikeNotification(userID, postID)
+	if status != "removed" {
+		_ = maybeCreatePostReactionNotification(userID, postID, reaction)
 	}
 	broadcastPostReactionUpdate(postID, userID)
 
@@ -186,8 +186,8 @@ func ReactToComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if reaction == "like" && status != "removed" {
-		_ = maybeCreateCommentLikeNotification(userID, commentID)
+	if status != "removed" {
+		_ = maybeCreateCommentReactionNotification(userID, commentID, reaction)
 	}
 	broadcastCommentReactionUpdate(commentID, userID)
 
@@ -198,7 +198,7 @@ func GetCommentReactionsHandler(w http.ResponseWriter, r *http.Request) {
 	api.GetCommentReactions(w, r)
 }
 
-func maybeCreatePostLikeNotification(userID, postID string) error {
+func maybeCreatePostReactionNotification(userID, postID, reaction string) error {
 	post, err := api.GetPostByID(postID)
 	if err != nil {
 		return err
@@ -206,10 +206,10 @@ func maybeCreatePostLikeNotification(userID, postID string) error {
 	if post == nil || post.UserID == userID {
 		return nil
 	}
-	return api.CreateNotification(post.UserID, userID, "like", postID, "")
+	return api.CreateNotification(post.UserID, userID, reaction, postID, "")
 }
 
-func maybeCreateCommentLikeNotification(userID, commentID string) error {
+func maybeCreateCommentReactionNotification(userID, commentID, reaction string) error {
 	comment, err := api.GetCommentByID(commentID)
 	if err != nil {
 		return err
@@ -217,7 +217,7 @@ func maybeCreateCommentLikeNotification(userID, commentID string) error {
 	if comment == nil || comment.UserID == userID {
 		return nil
 	}
-	return api.CreateNotification(comment.UserID, userID, "like", comment.PostID, commentID)
+	return api.CreateNotification(comment.UserID, userID, reaction, comment.PostID, commentID)
 }
 
 func broadcastPostReactionUpdate(postID, actorID string) {
