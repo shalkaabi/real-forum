@@ -1,169 +1,121 @@
 # Real-Time Forum
 
-A full-stack real-time forum application built with Go backend and vanilla JavaScript frontend. Supports posts, comments, reactions, user profiles, real-time chat via WebSockets, notifications, and categories.
-
-## Team
-- Shaikha Alkaabi
-- Fatima Darraj
+A full-stack single page forum built with Go, SQLite, vanilla JavaScript, and WebSockets.
 
 ## Features
-- **User Authentication**: Register, login, logout with session management.
-- **Posts & Comments**: Create, read, update, delete posts and comments. Threaded comments.
-- **Reactions**: React to posts and comments (like/dislike).
-- **Real-Time Chat**: Private messaging and online user status via WebSockets.
-- **Profiles**: Public/private profiles, avatar uploads.
-- **Notifications**: Real-time notifications for interactions.
-- **Categories**: Organize posts into categories.
-- **File Uploads**: Avatar images.
-- **Responsive Frontend**: Vanilla JS SPA with CSS styling.
+
+- Register, login, and logout with sessions.
+- SPA frontend served from one HTML file: `frontend/index.html`.
+- Posts feed with categories, comments, and reactions.
+- Private real-time chat with online/offline status.
+- Chat history pagination: latest 10 messages first, then 10 more on throttled scroll.
+- Notifications for interactions.
+- Avatar upload support.
+- Responsive desktop and phone layouts.
 
 ## Tech Stack
-- **Backend**: Go 1.25, Gorilla WebSocket, SQLite3.
-- **Database**: SQLite (`backend/database/forum.db`).
-- **Frontend**: HTML/JS/CSS (no frameworks).
-- **Deployment**: Docker & docker-compose.
 
-## Quick Start (Docker)
+- Backend: Go, Gorilla WebSocket, SQLite.
+- Frontend: HTML, CSS, vanilla JavaScript.
+- Deployment: Docker and Docker Compose.
 
-1. Clone the repo:
-   ```
-   git clone <repo> &amp;&amp; cd real-time-forum
-   ```
+## Quick Start
 
-2. Start the app:
-   ```
-   docker compose up -d --build
-   ```
+```bash restart 
+docker compose up -d --build 
+```
 
-3. Open in browser: [http://localhost:8080](http://localhost:8080)
+```bash run 
+docker compose up -d
+```
 
-**Useful Commands**:
-- Check status: `docker compose ps`
-- Stop: `docker compose down`
-- Restart: `docker compose up -d --build`
-- View logs: `docker compose logs -f`
+Open:
 
-Data persists in `./backend/database` and `./backend/uploads`.
+```text
+http://localhost:8080
+```
+
+Useful commands:
+
+```bash
+docker compose ps
+docker compose logs -f
+docker compose down 
+docker compose restart
+```
 
 ## Local Development
 
-1. Install Go 1.25+.
-2. Install dependencies:
-   ```
-   go mod tidy
-   ```
-   (Requires CGO for SQLite: install build-essential on Linux/Debian).
+```bash
+go mod tidy
+go run backend/main.go
+```
 
-3. Run:
-   ```
-   go run backend/main.go
-   ```
+Then open:
 
-4. Open [http://localhost:8080](http://localhost:8080)
+```text
+http://localhost:8080
+```
 
-## API Endpoints
-
-Base URL: `http://localhost:8080`
-
-### Auth
-- `POST /register` - Create account
-- `POST /login` - Login
-- `POST /logout` - Logout
-
-### Posts
-- `GET/POST /posts` - List/create
-- `GET/PUT/DELETE /posts/:id`
-
-### Comments
-- `GET/POST /comments/:post_id`
-- `PUT/DELETE /comments/:id`
-
-### Reactions
-- `POST /reactions`, `/posts/:id/reactions`, `/comments/:id/react`
-
-### Profiles
-- `GET/POST /profile` - Own profile
-- `GET /profile/:id` - Public profile
-- `POST /profile/avatar` - Upload avatar
-
-### Chat
-- `/ws` - WebSocket connect
-- `GET /messages` - Chat history
-- `GET /chat/users`, `/users/online` - Users list
-
-### Notifications
-- `GET /notifications` - List
-- `POST /notifications/read/:id` - Mark read
-
-### Categories
-- `GET/POST /categories`
-- `POST /post-category` - Attach to post
-
-Static files served from `/uploads/` and `/frontend/`.
-
-## Database
-SQLite file: `backend/database/forum.db`. Migrations in `backend/database/migrations.go`.
+SQLite uses CGO, so local Go builds need a working C compiler.
 
 ## Project Structure
-Full directory structure:
 
-```
+```text
 real-time-forum/
-├── cookies.txt
-├── docker-compose.yml
-├── dockerfile
-├── go.mod
-├── go.sum
-├── README.md
-├── backend/
-│   ├── backend.exe
-│   ├── main.go
-│   ├── api/
-│   │   ├── auth.go
-│   │   ├── categories.go
-│   │   ├── comment.go
-│   │   ├── messages.go
-│   │   ├── notifications.go
-│   │   ├── post.go
-│   │   ├── profiles.go
-│   │   └── user.go
-│   ├── database/
-│   │   ├── db.go
-│   │   ├── migrations.go
-│   │   ├── forum.db
-│   │   ├── forum.from.container.verify.db
-│   │   └── forum.container.db
-│   ├── handlers/
-│   │   ├── auth.go
-│   │   ├── categories.go
-│   │   ├── comments.go
-│   │   ├── Notifications.go
-│   │   ├── posts.go
-│   │   ├── profiles.go
-│   │   └── reactions.go
-│   ├── session/
-│   │   └── session.go
-│   ├── uploads/
-│   │   └── avatars/
-│   │       └── default.png
-│   └── websocket/
-│       ├── client.go
-│       ├── hub.go
-│       └── private_chat.go
-└── frontend/
-    ├── app.js
-    ├── index.html
-    └── style.css
+  Dockerfile
+  docker-compose.yml
+  go.mod
+  go.sum
+  README.md
+  backend/
+    main.go
+    api/
+    database/
+      db.go
+      migrations.go
+    handlers/
+    session/
+    uploads/
+      avatars/
+        default.png
+    websocket/
+  frontend/
+    index.html
+    app.js
+    style.css
+    profile.png
 ```
 
-## Screenshots
-*(Add screenshots of forum UI, chat, etc.)*
+## Generated Files
 
-## Contributing
-1. Fork & clone.
-2. Create branch: `git checkout -b feature/xyz`.
-3. Commit: `git commit -m \"feat: description\"`.
-4. Push & PR.
+These files are local runtime/build artifacts and should not be committed:
 
-## License
-MIT
+- `backend/backend.exe`
+- `backend/database/*.db`
+- `backend/database/*.db-*`
+- uploaded avatar files except `backend/uploads/avatars/default.png`
+
+The app creates `backend/database/forum.db` when it starts if the file does not already exist.
+
+## Main Routes
+
+- `POST /register`
+- `POST /login`
+- `POST /logout`
+- `GET /profile`
+- `GET /posts`
+- `POST /posts`
+- `GET /comments/{post_id}`
+- `POST /comments/`
+- `GET /categories`
+- `GET /chat/users`
+- `GET /messages?user_id={id}&limit=10&offset=0`
+- `GET /notifications`
+- `GET /ws`
+
+## Notes
+
+- The frontend is a single page application. View changes are rendered by `frontend/app.js`.
+- 404 and 500 screens are rendered inside the SPA through `frontend/index.html`.
+- Runtime data is stored in `backend/database` and `backend/uploads`.

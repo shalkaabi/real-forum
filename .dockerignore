@@ -1,0 +1,17 @@
+.git
+.gitignore
+README.md
+
+# Local build/database artifacts should not be baked into images.
+*.exe
+backend/database/*.db
+backend/database/*.db-*
+backend/database/*.sqlite
+backend/database/*.sqlite3
+
+# Keep only source/default assets in the build context.
+backend/uploads/avatars/*
+!backend/uploads/avatars/default.png
+
+*.log
+cookies.txt

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -31,7 +32,7 @@ func main() {
 			path = "./frontend/index.html"
 		}
 		if _, err := os.Stat(path); err != nil {
-			serveErrorPage(w, http.StatusNotFound)
+			serveAppPage(w, http.StatusNotFound)
 			return
 		}
 		fs.ServeHTTP(w, r)
@@ -195,15 +196,33 @@ func main() {
 }
 
 func serveErrorPage(w http.ResponseWriter, status int) {
-	page := "./frontend/500.html"
-	if status == http.StatusNotFound {
-		page = "./frontend/404.html"
-	}
-	body, err := os.ReadFile(page)
+	serveAppPage(w, status)
+}
+
+func serveAppPage(w http.ResponseWriter, status int) {
+	body, err := os.ReadFile("./frontend/index.html")
 	if err != nil {
 		http.Error(w, http.StatusText(status), status)
 		return
 	}
+
+	if status == http.StatusNotFound || status == http.StatusInternalServerError {
+		message := "This page is not available."
+		title := "Page not found"
+		if status == http.StatusInternalServerError {
+			title = "Server error"
+			message = "The server hit a problem. Try again in a moment."
+		}
+		errorScript := fmt.Sprintf(
+			`<script>window.__FORUM_ERROR__={status:%d,title:%q,message:%q};</script>`,
+			status,
+			title,
+			message,
+		)
+		body = []byte(strings.Replace(string(body), `<script src="app.js"></script>`, errorScript+`
+  <script src="app.js"></script>`, 1))
+	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = w.Write(body)

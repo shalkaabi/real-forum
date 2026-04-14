@@ -37,13 +37,3 @@ EXPOSE 8080
 
 CMD ["./forum-server"]
 
-#1 run - docker compose up -d
-#2 http://localhost:8080
-
-# if it running - docker compose ps
-# to stop it - docker compose down
-# restart - docker compose up -d --build
-# n restart - docker compose restart
-
-
-

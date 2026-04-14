@@ -1,0 +1,29 @@
+# Build outputs
+*.exe
+*.test
+*.out
+bin/
+dist/
+
+# Local databases and database backups
+backend/database/*.db
+backend/database/*.db-*
+backend/database/*.sqlite
+backend/database/*.sqlite3
+
+# Runtime uploads except the default avatar shipped with the app
+backend/uploads/avatars/*
+!backend/uploads/avatars/default.png
+
+# Local/editor files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs and scratch files
+*.log
+cookies.txt

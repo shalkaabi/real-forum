@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"real-time-forum/backend/database"
 
@@ -21,6 +22,17 @@ type UpdateProfileInput struct {
 
 // UpdateUserProfile updates user profile information
 func UpdateUserProfile(userID string, input UpdateProfileInput) error {
+	input.Nickname = strings.TrimSpace(input.Nickname)
+	input.FirstName = strings.TrimSpace(input.FirstName)
+	input.LastName = strings.TrimSpace(input.LastName)
+
+	if !ValidateNickname(input.Nickname) {
+		return errors.New("nickname must be 3-20 characters and use only letters, numbers, dot, dash, or underscore; emails are not allowed")
+	}
+	if len(input.FirstName) < 2 || len(input.LastName) < 2 {
+		return errors.New("first name and last name must be at least 2 characters")
+	}
+
 	_, err := database.DB.Exec(`UPDATE users SET nickname=?, first_name=?, last_name=? WHERE id=?`,
 		input.Nickname, input.FirstName, input.LastName, userID)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/mail"
+	"regexp"
 	"strings"
 
 	"real-time-forum/backend/database"
@@ -11,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
+
+var nicknamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{2,19}$`)
 
 // RegisterInput represents registration input
 type RegisterInput struct {
@@ -33,6 +36,11 @@ type LoginInput struct {
 func ValidateEmail(email string) bool {
 	_, err := mail.ParseAddress(email)
 	return err == nil
+}
+
+func ValidateNickname(nickname string) bool {
+	nickname = strings.TrimSpace(nickname)
+	return nicknamePattern.MatchString(nickname) && !strings.Contains(nickname, "@") && !ValidateEmail(nickname)
 }
 
 // ValidatePassword validates password requirements
@@ -77,9 +85,8 @@ func RegisterUser(input RegisterInput) error {
 		return errors.New("nickname, age, gender, first name, last name, email, and password are required")
 	}
 
-	// Nickname length check
-	if len(input.Nickname) < 3 {
-		return errors.New("nickname must be at least 3 characters")
+	if !ValidateNickname(input.Nickname) {
+		return errors.New("nickname must be 3-20 characters and use only letters, numbers, dot, dash, or underscore; emails are not allowed")
 	}
 
 	if len(input.FirstName) < 2 || len(input.LastName) < 2 {
