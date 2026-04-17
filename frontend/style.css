@@ -1417,7 +1417,7 @@ label {
     grid-column: 3;
     grid-row: 1;
     justify-self: end;
-    transform: translateY(-46px);
+    transform: translateY(-40px);
     padding: 7px 12px;
     min-height: 34px;
     font-size: 12px;
@@ -1676,14 +1676,18 @@ label {
   }
 
   .chat-user {
-    flex: 0 0 126px;
-    width: 126px;
-    min-width: 126px;
-    max-width: 126px;
+    flex: 0 0 140px;
+    width: 140px;
+    min-width: 140px;
+    max-width: 140px;
     min-height: 42px;
     margin-bottom: 0;
     padding: 7px 8px;
     background: rgba(15, 23, 42, 0.78);
+  }
+
+  .chat-user:last-child {
+    margin-bottom: 0;
   }
 
   .chat-user:hover {
@@ -1696,8 +1700,9 @@ label {
   }
 
   .chat-user-name {
-    max-width: 58px;
-    font-size: 12px;
+    max-width: 76px;
+    font-size: 14px;
+    line-height: 1.2;
   }
 
   .chat-user-status {
