@@ -31,7 +31,7 @@ docker compose up -d
 
 Open:
 
-```text
+```text 
 http://localhost:8080
 ```
 
