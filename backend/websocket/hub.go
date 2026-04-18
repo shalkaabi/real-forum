@@ -6,7 +6,7 @@ import (
 )
 
 type Hub struct {
-	Clients    map[string]*Client
+	Clients    map[string]map[*Client]bool
 	Register   chan *Client
 	Unregister chan *Client
 	mu         sync.RWMutex
@@ -16,7 +16,7 @@ var activeHub *Hub
 
 func NewHub() *Hub {
 	hub := &Hub{
-		Clients:    make(map[string]*Client),
+		Clients:    make(map[string]map[*Client]bool),
 		Register:   make(chan *Client),
 		Unregister: make(chan *Client),
 	}
@@ -33,16 +33,32 @@ func (h *Hub) Run() {
 		select {
 		case client := <-h.Register:
 			h.mu.Lock()
-			h.Clients[client.UserID] = client
+			wasOffline := len(h.Clients[client.UserID]) == 0
+			if h.Clients[client.UserID] == nil {
+				h.Clients[client.UserID] = make(map[*Client]bool)
+			}
+			h.Clients[client.UserID][client] = true
 			h.mu.Unlock()
-			h.BroadcastPresence(client.UserID, true)
+			if wasOffline {
+				h.BroadcastPresence(client.UserID, true)
+			}
 
 		case client := <-h.Unregister:
 			h.mu.Lock()
-			delete(h.Clients, client.UserID)
+			connections := h.Clients[client.UserID]
+			_, existed := connections[client]
+			if existed {
+				delete(connections, client)
+				close(client.Send)
+			}
+			isOffline := len(connections) == 0
+			if isOffline {
+				delete(h.Clients, client.UserID)
+			}
 			h.mu.Unlock()
-			close(client.Send)
-			h.BroadcastPresence(client.UserID, false)
+			if existed && isOffline {
+				h.BroadcastPresence(client.UserID, false)
+			}
 		}
 	}
 }
@@ -50,8 +66,7 @@ func (h *Hub) Run() {
 func (h *Hub) IsOnline(userID string) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	_, ok := h.Clients[userID]
-	return ok
+	return len(h.Clients[userID]) > 0
 }
 
 func (h *Hub) SendToUser(userID string, payload interface{}) {
@@ -61,16 +76,27 @@ func (h *Hub) SendToUser(userID string, payload interface{}) {
 	}
 
 	h.mu.RLock()
-	client, ok := h.Clients[userID]
+	connections := h.Clients[userID]
+	for client := range connections {
+		select {
+		case client.Send <- data:
+		default:
+		}
+	}
 	h.mu.RUnlock()
-	if !ok {
-		return
-	}
+}
 
-	select {
-	case client.Send <- data:
-	default:
+func (h *Hub) OnlineUserIDs() []string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+
+	userIDs := make([]string, 0, len(h.Clients))
+	for userID, connections := range h.Clients {
+		if len(connections) > 0 {
+			userIDs = append(userIDs, userID)
+		}
 	}
+	return userIDs
 }
 
 func (h *Hub) SendToUsers(userIDs []string, payload interface{}) {
@@ -96,10 +122,12 @@ func (h *Hub) BroadcastPresence(userID string, online bool) {
 
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	for _, client := range h.Clients {
-		select {
-		case client.Send <- data:
-		default:
+	for _, connections := range h.Clients {
+		for client := range connections {
+			select {
+			case client.Send <- data:
+			default:
+			}
 		}
 	}
 }

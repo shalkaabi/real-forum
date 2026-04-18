@@ -967,12 +967,11 @@ label {
   background: rgba(34, 211, 238, 0.08);
 }
 
-.chat-user.disabled {
+.chat-user.offline {
   opacity: 0.62;
 }
 
-.chat-user.disabled:hover {
-  transform: none;
+.chat-user.offline:hover {
   border-color: rgba(148, 163, 184, 0.18);
 }
 
@@ -1015,7 +1014,10 @@ label {
 }
 
 .chat-user-preview {
-  font-size: 12px;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.2;
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1025,15 +1027,26 @@ label {
 .chat-user-placeholder {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.start-chat-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .start-chat-icon {
   position: relative;
-  width: 18px;
-  height: 18px;
+  width: 11px;
+  height: 11px;
   flex: 0 0 auto;
-  border: 1.8px solid #86efac;
+  border: 1.2px solid #86efac;
   border-radius: 999px;
 }
 
@@ -1043,8 +1056,8 @@ label {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 9px;
-  height: 1.8px;
+  width: 5px;
+  height: 1.2px;
   border-radius: 999px;
   background: #86efac;
   transform: translate(-50%, -50%);
@@ -1676,6 +1689,22 @@ label {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .chat-user-placeholder {
+    gap: 4px;
+  }
+
+  .start-chat-icon {
+    width: 9px;
+    height: 9px;
+    border-width: 1px;
+  }
+
+  .start-chat-icon::before,
+  .start-chat-icon::after {
+    width: 4px;
+    height: 1px;
+  }
+
   .post-head,
   .comment-meta-row {
     align-items: flex-start;
@@ -1724,7 +1753,7 @@ label {
     width: 140px;
     min-width: 140px;
     max-width: 140px;
-    min-height: 42px;
+    min-height: 52px;
     margin-bottom: 0;
     padding: 7px 8px;
     background: rgba(15, 23, 42, 0.78);
@@ -1755,7 +1784,9 @@ label {
   }
 
   .chat-user-preview {
-    display: none;
+    display: block;
+    margin-top: 3px;
+    font-size: 10px;
   }
 
   .chat-window {

@@ -564,13 +564,13 @@ function renderChatSidebar() {
   const sidebar = document.getElementById("chatSidebar");
   if (!sidebar) return;
   if (!chatUsers.length) return void (sidebar.innerHTML = `<div class="empty">No users found.</div>`);
-  const options = `<select class="input chat-user-select" onchange="if (this.value) openChat(this.value)"><option value="">Select a user</option>${chatUsers.map((user) => `<option value="${escapeHtml(user.user_id)}" ${selectedChatUserId === user.user_id ? "selected" : ""} ${user.online ? "" : "disabled"}>${escapeHtml(user.nickname)} - ${user.online ? "Online" : "Offline"}</option>`).join("")}</select>`;
+  const options = `<select class="input chat-user-select" onchange="if (this.value) openChat(this.value)"><option value="">Select a user</option>${chatUsers.map((user) => `<option value="${escapeHtml(user.user_id)}" ${selectedChatUserId === user.user_id ? "selected" : ""}>${escapeHtml(user.nickname)} - ${user.online ? "Online" : "Offline"}</option>`).join("")}</select>`;
   const list = chatUsers.map((user) => {
     const unread = unreadChatCounts[user.user_id] || 0;
-    const preview = user.online
-      ? (user.last_message ? escapeHtml(user.last_message) : `<span class="chat-user-placeholder"><span class="start-chat-icon" aria-hidden="true"></span> Start chatting</span>`)
-      : "Offline";
-    return `<button class="chat-user ${selectedChatUserId === user.user_id ? "active" : ""} ${unread ? "has-unread" : ""} ${user.online ? "" : "disabled"}" ${user.online ? `onclick="openChat('${user.user_id}')"` : `onclick="showOfflineChatNotice('${user.user_id}')"`}><div class="chat-user-top"><span class="chat-user-name">${escapeHtml(user.nickname)}</span><div class="chat-user-top-right">${unread ? `<span class="chat-unread-badge">+${unread}</span>` : ""}<span class="chat-user-status ${user.online ? "online" : "offline"}">${user.online ? "Online" : "Offline"}</span></div></div><div class="chat-user-preview">${preview}</div></button>`;
+    const preview = user.last_message
+      ? escapeHtml(user.last_message)
+      : (user.online ? `<span class="chat-user-placeholder"><span class="start-chat-icon" aria-hidden="true"></span><span class="start-chat-text">Start chatting</span></span>` : "No messages yet");
+    return `<button class="chat-user ${selectedChatUserId === user.user_id ? "active" : ""} ${unread ? "has-unread" : ""} ${user.online ? "" : "offline"}" onclick="openChat('${user.user_id}')"><div class="chat-user-top"><span class="chat-user-name">${escapeHtml(user.nickname)}</span><div class="chat-user-top-right">${unread ? `<span class="chat-unread-badge">+${unread}</span>` : ""}<span class="chat-user-status ${user.online ? "online" : "offline"}">${user.online ? "Online" : "Offline"}</span></div></div><div class="chat-user-preview">${preview}</div></button>`;
   }).join("");
   sidebar.innerHTML = `${options}<div class="chat-user-list">${list}</div>`;
 }
@@ -583,7 +583,7 @@ function showOfflineChatNotice(userId) {
 
 async function openChat(userId) {
   const user = chatUsers.find((item) => item.user_id === userId);
-  if (!user?.online) return showOfflineChatNotice(userId);
+  if (!user) return;
   selectedChatUserId = userId;
   isMessagesPanelOpen = true;
   unreadChatCounts[userId] = 0;

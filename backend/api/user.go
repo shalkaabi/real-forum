@@ -19,7 +19,7 @@ func GetOnlineUsers(hub *websocket.Hub) http.HandlerFunc {
 
 		var online []OnlineUser
 
-		for userID := range hub.Clients {
+		for _, userID := range hub.OnlineUserIDs() {
 			online = append(online, OnlineUser{UserID: userID})
 		}
 
