@@ -40,6 +40,14 @@ Open:
 ```text 
 http://localhost:8080
 ```
+push the database :
+
+``` 
+git add backend/database/forum.db
+git commit -m "Update forum database"
+git push
+
+```
 
 Useful commands:
 

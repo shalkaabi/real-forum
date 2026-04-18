@@ -67,11 +67,7 @@ func CreateCommentHandler(w http.ResponseWriter, r *http.Request) {
 	if hub := websocket.GetHub(); hub != nil {
 		comment, commentErr := api.GetCommentByID(commentID)
 		if commentErr == nil && comment != nil {
-			recipients := []string{userID}
-			if post != nil {
-				recipients = append(recipients, post.UserID)
-			}
-			hub.SendToUsers(recipients, map[string]interface{}{
+			hub.Broadcast(map[string]interface{}{
 				"type":    "comment_created",
 				"post_id": input.PostID,
 				"comment": comment,

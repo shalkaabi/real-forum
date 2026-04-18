@@ -231,7 +231,7 @@ func broadcastPostReactionUpdate(postID, actorID string) {
 		return
 	}
 	counts := getPostReactionCounts(postID)
-	hub.SendToUsers([]string{post.UserID, actorID}, map[string]interface{}{
+	hub.Broadcast(map[string]interface{}{
 		"type":      "post_reaction_updated",
 		"post_id":   postID,
 		"likes":     counts.Likes,
@@ -255,7 +255,7 @@ func broadcastCommentReactionUpdate(commentID, actorID string) {
 		return
 	}
 	counts := getCommentReactionCounts(commentID)
-	hub.SendToUsers([]string{comment.UserID, post.UserID, actorID}, map[string]interface{}{
+	hub.Broadcast(map[string]interface{}{
 		"type":       "comment_reaction_updated",
 		"comment_id": commentID,
 		"post_id":    comment.PostID,

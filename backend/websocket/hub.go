@@ -110,12 +110,8 @@ func (h *Hub) SendToUsers(userIDs []string, payload interface{}) {
 	}
 }
 
-func (h *Hub) BroadcastPresence(userID string, online bool) {
-	data, err := json.Marshal(map[string]interface{}{
-		"type":    "presence",
-		"user_id": userID,
-		"online":  online,
-	})
+func (h *Hub) Broadcast(payload interface{}) {
+	data, err := json.Marshal(payload)
 	if err != nil {
 		return
 	}
@@ -130,4 +126,12 @@ func (h *Hub) BroadcastPresence(userID string, online bool) {
 			}
 		}
 	}
+}
+
+func (h *Hub) BroadcastPresence(userID string, online bool) {
+	h.Broadcast(map[string]interface{}{
+		"type":    "presence",
+		"user_id": userID,
+		"online":  online,
+	})
 }

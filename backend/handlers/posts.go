@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"real-time-forum/backend/api"
+	"real-time-forum/backend/websocket"
 	"strings"
 )
 
@@ -84,6 +85,15 @@ func CreatePostHandler(w http.ResponseWriter, r *http.Request) {
 			}
 			// Attach category to post
 			api.AttachCategoryToPost(postID, category.ID)
+		}
+	}
+
+	if hub := websocket.GetHub(); hub != nil {
+		if post, err := api.GetPostByID(postID); err == nil && post != nil {
+			hub.Broadcast(map[string]interface{}{
+				"type": "post_created",
+				"post": post,
+			})
 		}
 	}
 
@@ -178,6 +188,13 @@ func DeletePostHandler(w http.ResponseWriter, r *http.Request) {
 	if !deleted {
 		http.Error(w, `{"error":"Post not found or unauthorized"}`, http.StatusForbidden)
 		return
+	}
+
+	if hub := websocket.GetHub(); hub != nil {
+		hub.Broadcast(map[string]interface{}{
+			"type":    "post_deleted",
+			"post_id": postID,
+		})
 	}
 
 	w.Write([]byte(`{"message":"Post deleted successfully"}`))

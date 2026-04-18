@@ -272,7 +272,14 @@ function renderCategoryFilters() {
   container.innerHTML = `<select class="input category-filter-select" onchange="setFeedCategory(this.value)">${options.map((opt) => `<option value="${escapeHtml(opt.key)}" ${selectedFeedCategory.toLowerCase() === opt.key.toLowerCase() ? "selected" : ""}>${escapeHtml(opt.label)}</option>`).join("")}</select><div class="category-filter-buttons">${options.map((opt) => `<button class="category-filter-btn ${selectedFeedCategory.toLowerCase() === opt.key.toLowerCase() ? "active" : ""}" onclick='setFeedCategory(${JSON.stringify(opt.key)})'>${escapeHtml(opt.label)}</button>`).join("")}</div>`;
 }
 
-function setFeedCategory(categoryName) { selectedFeedCategory = (categoryName || "all").toLowerCase(); renderCategoryFilters(); renderFeed(true); }
+function setFeedCategory(categoryName) {
+  selectedFeedCategory = (categoryName || "all").toLowerCase();
+  currentPost = null;
+  isPostComposerOpen = false;
+  renderCategoryFilters();
+  togglePostComposer(true);
+  renderFeed(true);
+}
 
 function renderReactionButton(kind, count, action) {
   const icon = kind === "like" ? likeIconSvg : dislikeIconSvg;
@@ -467,6 +474,8 @@ function handleWebSocketMessage(data) {
   if (data.type === "comment_created") return handleCommentCreatedEvent(data);
   if (data.type === "comment_reaction_updated") return handleCommentReactionUpdatedEvent(data);
   if (data.type === "post_reaction_updated") return handlePostReactionUpdatedEvent(data);
+  if (data.type === "post_created") return handlePostCreatedEvent(data);
+  if (data.type === "post_deleted") return handlePostDeletedEvent(data);
   if (data.type === "message") return handleIncomingMessage(data);
   if (data.type === "message_sent") return handleSentMessage(data);
   if (data.type === "message_error") return setError(data.message || "Message could not be sent.", "Chat unavailable", "warning");
@@ -521,6 +530,25 @@ function handlePostReactionUpdatedEvent(data) {
   if (!data?.post_id) return;
   postReactionCounts[data.post_id] = { post_id: data.post_id, likes: data.likes || 0, dislikes: data.dislikes || 0 };
   renderFeed();
+}
+
+async function handlePostCreatedEvent(data) {
+  if (data?.post && !posts.some((post) => post.id === data.post.id)) {
+    posts = [data.post, ...posts];
+    await loadPostReactionCount(data.post.id);
+    renderFeed();
+    return;
+  }
+  const result = await loadPosts();
+  if (result.ok) renderFeed();
+}
+
+async function handlePostDeletedEvent(data) {
+  if (!data?.post_id) return;
+  posts = posts.filter((post) => post.id !== data.post_id);
+  delete postReactionCounts[data.post_id];
+  if (currentPost?.id === data.post_id) currentPost = null;
+  renderFeed(true);
 }
 
 function handleTypingEvent(senderId) {
