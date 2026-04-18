@@ -190,6 +190,7 @@ func main() {
 	})
 
 	log.Println("Server started on :8080")
+	log.Println("Open http://localhost:8080")
 	if err := http.ListenAndServe(":8080", recoverServerErrors(http.DefaultServeMux)); err != nil {
 		log.Fatal("Server failed:", err)
 	}

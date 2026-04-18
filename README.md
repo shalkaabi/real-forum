@@ -22,11 +22,17 @@ A full-stack single page forum built with Go, SQLite, vanilla JavaScript, and We
 ## Quick Start
 
 ```bash restart 
-docker compose up -d --build 
+docker compose up -d --build && echo "Open http://localhost:8080"
 ```
 
 ```bash run 
-docker compose up -d
+docker compose up -d && echo "Open http://localhost:8080"
+```
+
+PowerShell:
+
+```powershell
+docker compose up -d; Write-Host "Open http://localhost:8080"
 ```
 
 Open:

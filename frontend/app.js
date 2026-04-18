@@ -12,6 +12,10 @@ let postsRefreshTimer = null, categoriesRefreshTimer = null, notificationsRefres
 let activeError = null, notifications = [], postReactionCounts = {}, commentReactionCounts = {};
 let ws = null, chatUsers = [], selectedChatUserId = null, chatMessages = {}, chatOffsets = {}, chatHasMore = {}, chatLoading = {}, typingTimeouts = {}, typingThrottleByUser = {}, unreadChatCounts = {};
 
+function isGuest() {
+  return !currentUser;
+}
+
 async function apiRequest(endpoint, method = "GET", body = null) {
   const options = { method, headers: { "Content-Type": "application/json" }, credentials: "include" };
   if (body) options.body = JSON.stringify(body);
@@ -60,12 +64,18 @@ function goHome() {
 
 function renderLogin() {
   clearError();
-  app.innerHTML = `<div class="auth-page"><div class="auth-card"><div class="brand"><div><div class="brand-title forum-word">Forum</div><div class="brand-sub">Connect, discuss, and share ideas.</div></div></div><h2 class="auth-title">Sign in</h2><div id="statusBanner" class="status-banner-host"></div><div class="field"><label>Nickname or Email</label><input id="loginUser" class="input" placeholder="name@example.com"></div><div class="field"><label>Password</label><input id="loginPass" class="input" type="password" placeholder="Your password"></div><button class="btn btn-primary btn-block" onclick="login()">Login</button><p>Don't have an account? <a href="#" onclick="renderRegister(); return false;">Register</a></p></div></div>`;
+  app.innerHTML = `<div class="auth-page"><div class="auth-card"><div class="brand"><div><div class="brand-title forum-word">Forum</div><div class="brand-sub">Connect, discuss, and share ideas.</div></div></div><h2 class="auth-title">Sign in</h2><div id="statusBanner" class="status-banner-host"></div><div class="field"><label>Nickname or Email</label><input id="loginUser" class="input" placeholder="name@example.com"></div><div class="field"><label>Password</label><input id="loginPass" class="input" type="password" placeholder="Your password"></div><button class="btn btn-primary btn-block" onclick="login()">Login</button><button class="btn btn-ghost btn-block guest-button" onclick="continueAsGuest()">Continue as guest</button><p>Don't have an account? <a href="#" onclick="renderRegister(); return false;">Register</a></p></div></div>`;
 }
 
 function renderRegister() {
   clearError();
   app.innerHTML = `<div class="auth-page"><div class="auth-card"><div class="brand"><div><div class="brand-title forum-word">Forum</div><div class="brand-sub">Create your professional profile.</div></div></div><h2 class="auth-title">Create account</h2><div id="statusBanner" class="status-banner-host"></div><div class="field"><label>Nickname *</label><input id="nick" class="input" placeholder="fatima_yaser"></div><div class="field"><label>Age *</label><input id="age" class="input" type="number" min="13" max="120" placeholder="18"></div><div class="field"><label>Gender *</label><select id="gender" class="input"><option value="">Select...</option><option value="Male">Male</option><option value="Female">Female</option></select></div><div class="field"><label>First name *</label><input id="fname" class="input" placeholder="First name"></div><div class="field"><label>Last name *</label><input id="lname" class="input" placeholder="Last name"></div><div class="field"><label>Email *</label><input id="email" class="input" placeholder="name@example.com"></div><div class="field"><label>Password *</label><input id="pass" class="input" type="password" placeholder="Min 8 chars, uppercase, lowercase, number, special char"></div><button class="btn btn-primary btn-block" onclick="register()">Register</button><p>Already have an account? <a href="#" onclick="renderLogin(); return false;">Sign in</a></p></div></div>`;
+}
+
+async function continueAsGuest() {
+  currentUser = null;
+  clearError();
+  await renderForum();
 }
 
 function isValidNickname(nickname) {
@@ -74,6 +84,7 @@ function isValidNickname(nickname) {
 
 function getLayoutClasses() {
   const classes = ["layout"];
+  if (isGuest()) classes.push("guest-layout");
   if (!isCategoryPanelOpen) classes.push("categories-collapsed");
   if (!isMessagesPanelOpen) classes.push("messages-collapsed");
   return classes;
@@ -116,8 +127,19 @@ async function renderForum() {
   const categoriesResult = await loadCategories();
   if (!categoriesResult.ok) return handlePageError(categoriesResult, "Could not load categories.");
   syncResponsiveState(true);
+  const guest = isGuest();
+  if (guest) isPostComposerOpen = false;
+  const navActions = guest
+    ? `<button class="btn btn-ghost" onclick="renderLogin()">Sign in</button><button class="btn btn-primary" onclick="renderRegister()">Register</button>`
+    : `<button class="btn btn-ghost notification-btn icon-btn" aria-label="Notifications" onclick="toggleNotifications()">${notificationIconSvg}</button><div class="user-chip"><img class="user-chip-avatar" src="/profile.png" alt="">Welcome, ${escapeHtml(currentUser.nickname || "User")}</div><button class="btn btn-logout" onclick="logout()">Logout</button>`;
+  const composerArea = guest
+    ? `<div id="postComposerArea"><div class="guest-notice"><strong>Browsing as guest</strong><p>Sign in to create posts, comment, react, use notifications, or send messages.</p></div></div>`
+    : `<div id="postComposerArea"><div class="composer-header"><div><h2>Start a Post</h2><p>Share updates, questions, or ideas with the community.</p></div><button id="postComposerToggle" class="btn btn-primary btn-small composer-toggle" onclick="openPostComposer()">Start a Post</button></div><div id="postComposerForm" class="composer-wrap" ${isPostComposerOpen ? "" : "hidden"}><div class="composer"><select id="postCategory" class="input"><option value="">Select Category</option>${categories.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")}</select><input id="postTitle" class="input" placeholder="Post Title"><textarea id="postContent" class="input textarea" placeholder="Write something thoughtful..."></textarea><div class="composer-actions"><button class="btn btn-primary" onclick="createPost()">Publish</button><button class="btn btn-ghost" onclick="closePostComposer()">Cancel</button></div></div></div></div>`;
+  const messagesPanel = guest
+    ? ""
+    : `<aside id="messagesPanel" class="panel chat-panel ${isMessagesPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Messages</h2><div class="muted">Private conversations</div></div><button class="btn btn-ghost messages-toggle-btn icon-btn" aria-expanded="${isMessagesPanelOpen}" aria-label="Messages" onclick="toggleMessagesPanel()">${messageIconSvg}</button></div><div class="chat-shell"><div class="chat-sidebar" id="chatSidebar"></div><div class="chat-window" id="chatWindow"></div></div></aside>`;
 
-  app.innerHTML = `<header class="topbar"><nav class="nav"><div class="brand-inline"><span class="forum-word">Forum</span></div><div class="nav-actions"><button class="btn btn-ghost notification-btn icon-btn" aria-label="Notifications" onclick="toggleNotifications()">${notificationIconSvg}</button><div class="user-chip"><img class="user-chip-avatar" src="/profile.png" alt="">Welcome, ${escapeHtml(currentUser.nickname || "User")}</div><button class="btn btn-logout" onclick="logout()">Logout</button></div></nav><div id="notificationsTray" class="notifications-tray ${isNotificationsOpen ? "open" : ""}"></div></header><main id="forumLayout" class="${getLayoutClasses().join(" ")}"><aside id="categoryPanel" class="panel category-panel-wrap ${isCategoryPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Categories</h2><div class="muted">Filter community posts</div></div><button class="btn btn-ghost category-toggle-btn" aria-expanded="${isCategoryPanelOpen}" onclick="toggleCategoryPanel()"><span class="filter-icon" aria-hidden="true"><span></span><span></span><span></span></span></button></div><div id="categoryFilters" class="category-filters"></div></aside><section class="panel forum-panel"><div class="forum-content"><div id="statusBanner" class="status-banner-host"></div><div id="postComposerArea"><div class="composer-header"><div><h2>Start a Post</h2><p>Share updates, questions, or ideas with the community.</p></div><button id="postComposerToggle" class="btn btn-primary btn-small composer-toggle" onclick="openPostComposer()">Start a Post</button></div><div id="postComposerForm" class="composer-wrap" ${isPostComposerOpen ? "" : "hidden"}><div class="composer"><select id="postCategory" class="input"><option value="">Select Category</option>${categories.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")}</select><input id="postTitle" class="input" placeholder="Post Title"><textarea id="postContent" class="input textarea" placeholder="Write something thoughtful..."></textarea><div class="composer-actions"><button class="btn btn-primary" onclick="createPost()">Publish</button><button class="btn btn-ghost" onclick="closePostComposer()">Cancel</button></div></div></div></div><div class="feed-scroll"><div class="panel-header feed-header"><div><h2>${currentPost ? "Post Details" : "Community Feed"}</h2><div class="muted">${currentPost ? "Read the discussion and join in." : "Latest discussions from your network."}</div></div></div><div id="feed" class="feed"></div></div></div></section><aside id="messagesPanel" class="panel chat-panel ${isMessagesPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Messages</h2><div class="muted">Private conversations</div></div><button class="btn btn-ghost messages-toggle-btn icon-btn" aria-expanded="${isMessagesPanelOpen}" aria-label="Messages" onclick="toggleMessagesPanel()">${messageIconSvg}</button></div><div class="chat-shell"><div class="chat-sidebar" id="chatSidebar"></div><div class="chat-window" id="chatWindow"></div></div></aside></main>`;
+  app.innerHTML = `<header class="topbar"><nav class="nav"><div class="brand-inline"><span class="forum-word">Forum</span></div><div class="nav-actions">${navActions}</div></nav><div id="notificationsTray" class="notifications-tray ${isNotificationsOpen ? "open" : ""}"></div></header><main id="forumLayout" class="${getLayoutClasses().join(" ")}"><aside id="categoryPanel" class="panel category-panel-wrap ${isCategoryPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Categories</h2><div class="muted">Filter community posts</div></div><button class="btn btn-ghost category-toggle-btn" aria-expanded="${isCategoryPanelOpen}" onclick="toggleCategoryPanel()"><span class="filter-icon" aria-hidden="true"><span></span><span></span><span></span></span></button></div><div id="categoryFilters" class="category-filters"></div></aside><section class="panel forum-panel"><div class="forum-content"><div id="statusBanner" class="status-banner-host"></div>${composerArea}<div class="feed-scroll"><div class="panel-header feed-header"><div><h2>${currentPost ? "Post Details" : "Community Feed"}</h2><div class="muted">${currentPost ? "Read the discussion and join in." : "Latest discussions from your network."}</div></div></div><div id="feed" class="feed"></div></div></div></section>${messagesPanel}</main>`;
 
   renderActiveBanner();
   renderCategoryFilters();
@@ -127,12 +149,14 @@ async function renderForum() {
   if (!postsResult.ok) return handlePageError(postsResult, "Could not load posts.");
   if (currentPost) currentPost = posts.find((post) => post.id === currentPost.id) || null;
   renderFeed(true);
-  connectWebSocket();
-  const chatUsersResult = await loadChatUsers();
-  if (!chatUsersResult.ok) setError(chatUsersResult.error, "Chat unavailable");
-  const notificationsResult = await loadNotifications();
-  if (!notificationsResult.ok) setError(notificationsResult.error, "Notifications unavailable");
-  startLiveSync();
+  if (!guest) {
+    connectWebSocket();
+    const chatUsersResult = await loadChatUsers();
+    if (!chatUsersResult.ok) setError(chatUsersResult.error, "Chat unavailable");
+    const notificationsResult = await loadNotifications();
+    if (!notificationsResult.ok) setError(notificationsResult.error, "Notifications unavailable");
+    startLiveSync();
+  }
 }
 
 function handlePageError(result, fallbackMessage) {
@@ -201,8 +225,12 @@ async function logout() {
   stopLiveSync();
   await apiRequest("/logout", "POST");
   currentUser = null; posts = []; currentPost = null; notifications = [];
+  selectedChatUserId = null;
+  unreadChatCounts = {};
+  isNotificationsOpen = false;
+  isPostComposerOpen = false;
   chatUsers = []; chatMessages = {}; chatOffsets = {}; chatHasMore = {}; chatLoading = {}; typingTimeouts = {}; typingThrottleByUser = {};
-  renderLogin();
+  await renderForum();
 }
 
 async function loadCategories() {
@@ -248,19 +276,30 @@ function setFeedCategory(categoryName) { selectedFeedCategory = (categoryName ||
 
 function renderReactionButton(kind, count, action) {
   const icon = kind === "like" ? likeIconSvg : dislikeIconSvg;
+  if (isGuest()) return `<button class="reaction-btn" aria-label="${kind}" onclick="requireLogin('react')">${icon}<span>${count || 0}</span></button>`;
   return `<button class="reaction-btn" aria-label="${kind}" onclick="${action}">${icon}<span>${count || 0}</span></button>`;
+}
+
+function requireLogin(action) {
+  const labels = {
+    post: "Sign in to create posts.",
+    comment: "Sign in to comment.",
+    react: "Sign in to react.",
+    message: "Sign in to send messages.",
+  };
+  setError(labels[action] || "Sign in to use this feature.", "Login required", "warning");
 }
 
 function updateLayoutVisibility() {
   const layout = document.getElementById("forumLayout");
   const categoryPanel = document.getElementById("categoryPanel");
   const messagesPanel = document.getElementById("messagesPanel");
-  if (!layout || !categoryPanel || !messagesPanel) return;
+  if (!layout || !categoryPanel) return;
   layout.className = getLayoutClasses().join(" ");
   categoryPanel.classList.toggle("collapsed", !isCategoryPanelOpen);
-  messagesPanel.classList.toggle("collapsed", !isMessagesPanelOpen);
+  if (messagesPanel) messagesPanel.classList.toggle("collapsed", !isMessagesPanelOpen);
   const categoryToggle = categoryPanel.querySelector(".category-toggle-btn");
-  const messagesToggle = messagesPanel.querySelector(".messages-toggle-btn");
+  const messagesToggle = messagesPanel ? messagesPanel.querySelector(".messages-toggle-btn") : null;
   if (categoryToggle) categoryToggle.setAttribute("aria-expanded", isCategoryPanelOpen);
   if (messagesToggle) messagesToggle.setAttribute("aria-expanded", isMessagesPanelOpen);
 }
@@ -295,6 +334,7 @@ function renderFeed(scrollToTop = false) {
 
 async function createPost() {
   clearError();
+  if (isGuest()) return requireLogin("post");
   const title = document.getElementById("postTitle").value.trim();
   const content = document.getElementById("postContent").value.trim();
   const category = document.getElementById("postCategory").value;
@@ -322,6 +362,7 @@ async function deletePost(postId) {
 
 async function reactToPost(postId, reaction) {
   clearError();
+  if (isGuest()) return requireLogin("react");
   const result = await apiRequest("/reactions", "POST", { post_id: postId, reaction });
   if (!result.ok) return setError(result.error, "Could not react to post");
   await loadPostReactionCount(postId);
@@ -350,7 +391,10 @@ async function viewPost(postId, skipReload = false) {
   const feed = document.getElementById("feed");
   if (!feed) return;
   const counts = postReactionCounts[currentPost.id] || { likes: 0, dislikes: 0 };
-  feed.innerHTML = `<div class="card post-card"><div class="post-head"><span class="chip">${escapeHtml((currentPost.categories && currentPost.categories.join(", ")) || "General")}</span><span class="meta">by ${escapeHtml(currentPost.author || "Unknown")}</span></div><h3>${escapeHtml(currentPost.title)}</h3><p class="post-body">${escapeHtml(currentPost.content)}</p><div class="reaction-row">${renderReactionButton("like", counts.likes, `reactToPost('${currentPost.id}', 'like')`)}${renderReactionButton("dislike", counts.dislikes, `reactToPost('${currentPost.id}', 'dislike')`)}</div><div class="post-actions"><button class="btn btn-ghost" onclick="backToFeed()">Back to Feed</button></div></div><div class="card"><h3>Comments</h3><div class="comments-stack">${comments.length ? comments.map(renderCommentCard).join("") : `<div class="empty">No comments yet.</div>`}</div><div class="field"><label>Add a comment</label><textarea id="commentInput" class="input textarea" placeholder="Write a comment..."></textarea></div><div class="post-actions"><button class="btn btn-primary" onclick="addComment('${postId}')">Comment</button></div></div>`;
+  const commentComposer = isGuest()
+    ? `<div class="guest-action-box">Sign in to add a comment.</div><div class="post-actions"><button class="btn btn-primary" onclick="renderLogin()">Sign in</button></div>`
+    : `<div class="field"><label>Add a comment</label><textarea id="commentInput" class="input textarea" placeholder="Write a comment..."></textarea></div><div class="post-actions"><button class="btn btn-primary" onclick="addComment('${postId}')">Comment</button></div>`;
+  feed.innerHTML = `<div class="card post-card"><div class="post-head"><span class="chip">${escapeHtml((currentPost.categories && currentPost.categories.join(", ")) || "General")}</span><span class="meta">by ${escapeHtml(currentPost.author || "Unknown")}</span></div><h3>${escapeHtml(currentPost.title)}</h3><p class="post-body">${escapeHtml(currentPost.content)}</p><div class="reaction-row">${renderReactionButton("like", counts.likes, `reactToPost('${currentPost.id}', 'like')`)}${renderReactionButton("dislike", counts.dislikes, `reactToPost('${currentPost.id}', 'dislike')`)}</div><div class="post-actions"><button class="btn btn-ghost" onclick="backToFeed()">Back to Feed</button></div></div><div class="card"><h3>Comments</h3><div class="comments-stack">${comments.length ? comments.map(renderCommentCard).join("") : `<div class="empty">No comments yet.</div>`}</div>${commentComposer}</div>`;
 }
 
 function togglePostComposer(show) {
@@ -365,6 +409,7 @@ function togglePostComposer(show) {
 }
 
 function openPostComposer() {
+  if (isGuest()) return requireLogin("post");
   isPostComposerOpen = true;
   togglePostComposer(true);
 }
@@ -383,6 +428,7 @@ function renderCommentCard(comment) {
 
 async function addComment(postId) {
   clearError();
+  if (isGuest()) return requireLogin("comment");
   const input = document.getElementById("commentInput");
   const content = input ? input.value.trim() : "";
   if (!content) return setError("Please enter a comment before posting.", "Comment empty", "warning");
@@ -395,6 +441,7 @@ async function addComment(postId) {
 
 async function reactToComment(commentId, reaction) {
   clearError();
+  if (isGuest()) return requireLogin("react");
   const result = await apiRequest(`/comments/${encodeURIComponent(commentId)}/react`, "POST", { reaction });
   if (!result.ok) return setError(result.error, "Could not react to comment");
   await loadCommentReactionCount(commentId);
@@ -422,6 +469,7 @@ function handleWebSocketMessage(data) {
   if (data.type === "post_reaction_updated") return handlePostReactionUpdatedEvent(data);
   if (data.type === "message") return handleIncomingMessage(data);
   if (data.type === "message_sent") return handleSentMessage(data);
+  if (data.type === "message_error") return setError(data.message || "Message could not be sent.", "Chat unavailable", "warning");
 }
 
 function handleIncomingMessage(data) {
@@ -478,7 +526,7 @@ function handlePostReactionUpdatedEvent(data) {
 function handleTypingEvent(senderId) {
   if (!senderId) return;
   if (typingTimeouts[senderId]) clearTimeout(typingTimeouts[senderId]);
-  typingTimeouts[senderId] = setTimeout(() => { delete typingTimeouts[senderId]; if (selectedChatUserId === senderId) renderChatWindow(); }, 1800);
+  typingTimeouts[senderId] = setTimeout(() => { delete typingTimeouts[senderId]; if (selectedChatUserId === senderId) renderChatWindow(); }, 700);
   if (selectedChatUserId === senderId) renderChatWindow();
 }
 
@@ -516,16 +564,26 @@ function renderChatSidebar() {
   const sidebar = document.getElementById("chatSidebar");
   if (!sidebar) return;
   if (!chatUsers.length) return void (sidebar.innerHTML = `<div class="empty">No users found.</div>`);
-  const options = `<select class="input chat-user-select" onchange="if (this.value) openChat(this.value)"><option value="">Select a user</option>${chatUsers.map((user) => `<option value="${escapeHtml(user.user_id)}" ${selectedChatUserId === user.user_id ? "selected" : ""}>${escapeHtml(user.nickname)} - ${user.online ? "Online" : "Offline"}</option>`).join("")}</select>`;
+  const options = `<select class="input chat-user-select" onchange="if (this.value) openChat(this.value)"><option value="">Select a user</option>${chatUsers.map((user) => `<option value="${escapeHtml(user.user_id)}" ${selectedChatUserId === user.user_id ? "selected" : ""} ${user.online ? "" : "disabled"}>${escapeHtml(user.nickname)} - ${user.online ? "Online" : "Offline"}</option>`).join("")}</select>`;
   const list = chatUsers.map((user) => {
     const unread = unreadChatCounts[user.user_id] || 0;
-    const preview = user.last_message ? escapeHtml(user.last_message) : `<span class="chat-user-placeholder"><span class="start-chat-icon" aria-hidden="true"></span> Start chatting</span>`;
-    return `<button class="chat-user ${selectedChatUserId === user.user_id ? "active" : ""} ${unread ? "has-unread" : ""}" onclick="openChat('${user.user_id}')"><div class="chat-user-top"><span class="chat-user-name">${escapeHtml(user.nickname)}</span><div class="chat-user-top-right">${unread ? `<span class="chat-unread-badge">+${unread}</span>` : ""}<span class="chat-user-status ${user.online ? "online" : "offline"}">${user.online ? "Online" : "Offline"}</span></div></div><div class="chat-user-preview">${preview}</div></button>`;
+    const preview = user.online
+      ? (user.last_message ? escapeHtml(user.last_message) : `<span class="chat-user-placeholder"><span class="start-chat-icon" aria-hidden="true"></span> Start chatting</span>`)
+      : "Offline";
+    return `<button class="chat-user ${selectedChatUserId === user.user_id ? "active" : ""} ${unread ? "has-unread" : ""} ${user.online ? "" : "disabled"}" ${user.online ? `onclick="openChat('${user.user_id}')"` : `onclick="showOfflineChatNotice('${user.user_id}')"`}><div class="chat-user-top"><span class="chat-user-name">${escapeHtml(user.nickname)}</span><div class="chat-user-top-right">${unread ? `<span class="chat-unread-badge">+${unread}</span>` : ""}<span class="chat-user-status ${user.online ? "online" : "offline"}">${user.online ? "Online" : "Offline"}</span></div></div><div class="chat-user-preview">${preview}</div></button>`;
   }).join("");
   sidebar.innerHTML = `${options}<div class="chat-user-list">${list}</div>`;
 }
 
+function showOfflineChatNotice(userId) {
+  const user = chatUsers.find((item) => item.user_id === userId);
+  const nickname = user?.nickname || "That user";
+  setError(`${nickname || "That user"} is offline. You can chat when they are online.`, "User offline", "warning");
+}
+
 async function openChat(userId) {
+  const user = chatUsers.find((item) => item.user_id === userId);
+  if (!user?.online) return showOfflineChatNotice(userId);
   selectedChatUserId = userId;
   isMessagesPanelOpen = true;
   unreadChatCounts[userId] = 0;
@@ -564,7 +622,11 @@ function renderChatWindow() {
   const user = chatUsers.find((item) => item.user_id === selectedChatUserId);
   const messages = chatMessages[selectedChatUserId] || [];
   const isTyping = !!typingTimeouts[selectedChatUserId];
-  chat.innerHTML = `<div class="chat-room"><div class="chat-header"><div><h3 class="chat-title">Chat with ${escapeHtml(user?.nickname || "User")}</h3><div class="chat-status">${user?.online ? "Online now" : "Offline. Your message will be saved for later."}</div>${isTyping ? `<div class="chat-typing">Typing...</div>` : ""}</div></div><div class="chat-messages" id="chatMessages">${messages.length ? messages.map(renderChatMessage).join("") : `<div class="empty">No messages yet.</div>`}</div><div class="chat-input"><textarea id="chatInput" rows="1" placeholder="Type a message..." onkeydown="handleChatInputKey(event)" oninput="handleChatInputTyping()"></textarea><button class="chat-send" onclick="sendMessage()">Send</button></div></div>`;
+  const canChat = !!user?.online;
+  const inputArea = canChat
+    ? `<div class="chat-input"><textarea id="chatInput" rows="1" placeholder="Type a message..." onkeydown="handleChatInputKey(event)" oninput="handleChatInputTyping()"></textarea><button class="chat-send" onclick="sendMessage()">Send</button></div>`
+    : `<div class="chat-input disabled"><textarea rows="1" disabled placeholder="This user is offline"></textarea><button class="chat-send" disabled>Send</button></div>`;
+  chat.innerHTML = `<div class="chat-room"><div class="chat-header"><div><h3 class="chat-title">Chat with ${escapeHtml(user?.nickname || "User")}</h3><div class="chat-status">${canChat ? "Online now" : "Offline. Chat is available only while the user is online."}</div>${isTyping && canChat ? `<div class="chat-typing">Typing...</div>` : ""}</div></div><div class="chat-messages" id="chatMessages">${messages.length ? messages.map(renderChatMessage).join("") : `<div class="empty">No messages yet.</div>`}</div>${inputArea}</div>`;
   attachHistoryScroll();
 }
 
@@ -594,10 +656,12 @@ function scrollChatToBottom() {
 
 function handleChatInputTyping() {
   const input = document.getElementById("chatInput");
+  const user = chatUsers.find((item) => item.user_id === selectedChatUserId);
+  if (!user?.online) return;
   if (!selectedChatUserId || !input || !input.value.trim() || !ws || ws.readyState !== WebSocket.OPEN) return;
   const now = Date.now();
   if (now < (typingThrottleByUser[selectedChatUserId] || 0)) return;
-  typingThrottleByUser[selectedChatUserId] = now + 900;
+  typingThrottleByUser[selectedChatUserId] = now + 350;
   ws.send(JSON.stringify({ type: "typing", receiver_id: selectedChatUserId }));
 }
 
@@ -607,6 +671,8 @@ function sendMessage() {
   const input = document.getElementById("chatInput");
   const message = input ? input.value.trim() : "";
   if (!message) return;
+  const user = chatUsers.find((item) => item.user_id === selectedChatUserId);
+  if (!user?.online) return showOfflineChatNotice(selectedChatUserId);
   if (!ws || ws.readyState !== WebSocket.OPEN) return setError("Chat connection is not ready yet. Please try again.", "Chat unavailable");
   if (!chatMessages[selectedChatUserId]) chatMessages[selectedChatUserId] = [];
   chatMessages[selectedChatUserId].push({ sender_id: currentUser.id, sender_nickname: currentUser.nickname, content: message, created_at: new Date().toISOString() });
@@ -657,7 +723,8 @@ async function init() {
     return renderForum();
   }
   if (result.status !== 401) return renderFatalPage("Could not start the forum", result.error || "Please try again.", "Try again", "init()");
-  renderLogin();
+  currentUser = null;
+  renderForum();
 }
 
 init();

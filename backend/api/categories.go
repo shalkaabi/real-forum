@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"real-time-forum/backend/database"
-	"real-time-forum/backend/session"
 
 	"github.com/google/uuid"
 )
@@ -17,11 +16,6 @@ type Category struct {
 
 // GetCategories fetches all categories
 func GetCategories(w http.ResponseWriter, r *http.Request) {
-	if _, err := session.CheckSession(r); err != nil {
-		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
-		return
-	}
-
 	rows, err := database.DB.Query(`
 		SELECT id, name
 		FROM categories

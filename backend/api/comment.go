@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"real-time-forum/backend/database"
-	"real-time-forum/backend/session"
 
 	"github.com/google/uuid"
 )
@@ -26,11 +25,6 @@ func GetComments(w http.ResponseWriter, r *http.Request) {
 
 	if r.Method != http.MethodGet {
 		http.Error(w, `{"error":"Method not allowed"}`, http.StatusMethodNotAllowed)
-		return
-	}
-
-	if _, err := session.CheckSession(r); err != nil {
-		http.Error(w, `{"error":"Unauthorized"}`, http.StatusUnauthorized)
 		return
 	}
 

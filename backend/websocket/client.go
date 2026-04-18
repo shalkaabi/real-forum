@@ -42,6 +42,9 @@ func (c *Client) ReadPump() {
 			if msg.ReceiverID == "" {
 				continue
 			}
+			if !c.Hub.IsOnline(msg.ReceiverID) {
+				continue
+			}
 			c.Hub.SendToUser(msg.ReceiverID, map[string]string{
 				"type":      "typing",
 				"sender_id": c.UserID,
@@ -56,6 +59,13 @@ func (c *Client) ReadPump() {
 		msg.ReceiverID = strings.TrimSpace(msg.ReceiverID)
 		msg.Content = strings.TrimSpace(msg.Content)
 		if msg.ReceiverID == "" || msg.Content == "" {
+			continue
+		}
+		if !c.Hub.IsOnline(msg.ReceiverID) {
+			c.Hub.SendToUser(c.UserID, map[string]string{
+				"type":    "message_error",
+				"message": "That user is offline. You can message them when they are online.",
+			})
 			continue
 		}
 
