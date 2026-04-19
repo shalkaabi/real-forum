@@ -161,6 +161,12 @@ label {
   word-break: break-word;
 }
 
+.input-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .btn {
   border: none;
   padding: 12px 18px;
@@ -706,6 +712,14 @@ label {
   padding: 18px;
   background: var(--surface-strong);
   border: 1px solid rgba(148, 163, 184, 0.15);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.post-card h3,
+.card h3 {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .post-head {
@@ -755,6 +769,7 @@ label {
   line-height: 1.6;
   overflow-wrap: anywhere;
   word-break: break-word;
+  white-space: pre-wrap;
 }
 
 .reaction-row {

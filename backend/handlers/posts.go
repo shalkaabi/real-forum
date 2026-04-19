@@ -2,10 +2,16 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"real-time-forum/backend/api"
 	"real-time-forum/backend/websocket"
 	"strings"
+)
+
+const (
+	maxPostTitleLength   = 120
+	maxPostContentLength = 1200
 )
 
 type CreatePostInput struct {
@@ -62,6 +68,10 @@ func CreatePostHandler(w http.ResponseWriter, r *http.Request) {
 
 	if input.Title == "" || input.Content == "" {
 		http.Error(w, `{"error":"Title and content are required"}`, http.StatusBadRequest)
+		return
+	}
+	if len([]rune(input.Title)) > maxPostTitleLength || len([]rune(input.Content)) > maxPostContentLength {
+		http.Error(w, fmt.Sprintf(`{"error":"Post title must be %d characters or fewer and content must be %d characters or fewer"}`, maxPostTitleLength, maxPostContentLength), http.StatusBadRequest)
 		return
 	}
 
@@ -132,6 +142,10 @@ func UpdatePostHandler(w http.ResponseWriter, r *http.Request) {
 	input.Content = strings.TrimSpace(input.Content)
 	if input.PostID == "" || input.Title == "" || input.Content == "" {
 		http.Error(w, `{"error":"Post ID, title and content are required"}`, http.StatusBadRequest)
+		return
+	}
+	if len([]rune(input.Title)) > maxPostTitleLength || len([]rune(input.Content)) > maxPostContentLength {
+		http.Error(w, fmt.Sprintf(`{"error":"Post title must be %d characters or fewer and content must be %d characters or fewer"}`, maxPostTitleLength, maxPostContentLength), http.StatusBadRequest)
 		return
 	}
 

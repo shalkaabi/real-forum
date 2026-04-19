@@ -3,6 +3,8 @@ const notificationIconSvg = `<svg class="app-icon notification-icon" aria-hidden
 const messageIconSvg = `<svg class="app-icon message-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.3 8.8 8.8 0 0 1-3.7-.8L3 20l1.4-4.3A8.1 8.1 0 0 1 3 11.5a8.4 8.4 0 0 1 9-8.3 8.4 8.4 0 0 1 9 8.3Z"></path></svg>`;
 const likeIconSvg = `<svg class="reaction-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 10v10H4V10h3Z"></path><path d="M7 10l4.3-6.5c.5-.7 1.7-.4 1.7.5v4h5.2c1.2 0 2.1 1.1 1.8 2.3l-1.4 7.1A2 2 0 0 1 16.7 19H7"></path></svg>`;
 const dislikeIconSvg = `<svg class="reaction-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 14V4H4v10h3Z"></path><path d="M7 14l4.3 6.5c.5.7 1.7.4 1.7-.5v-4h5.2c1.2 0 2.1-1.1 1.8-2.3l-1.4-7.1A2 2 0 0 0 16.7 5H7"></path></svg>`;
+const MAX_POST_TITLE_LENGTH = 120;
+const MAX_POST_CONTENT_LENGTH = 1200;
 
 let currentUser = null, posts = [], categories = [], currentPost = null;
 let selectedFeedCategory = "all", isCategoryPanelOpen = true, isMessagesPanelOpen = true, isNotificationsOpen = false;
@@ -136,7 +138,7 @@ async function renderForum() {
     : `<button class="btn btn-ghost notification-btn icon-btn" aria-label="Notifications" onclick="toggleNotifications()">${notificationIconSvg}</button><div class="user-chip"><img class="user-chip-avatar" src="/profile.png" alt="">Welcome, ${escapeHtml(currentUser.nickname || "User")}</div><button class="btn btn-logout" onclick="logout()">Logout</button>`;
   const composerArea = guest
     ? `<div id="postComposerArea"><div class="guest-notice"><strong>Browsing as guest</strong><p>Sign in to create posts, comment, react, use notifications, or send messages.</p></div></div>`
-    : `<div id="postComposerArea"><div class="composer-header"><div><h2>Start a Post</h2><p>Share updates, questions, or ideas with the community.</p></div><button id="postComposerToggle" class="btn btn-primary btn-small composer-toggle" onclick="openPostComposer()">Start a Post</button></div><div id="postComposerForm" class="composer-wrap" ${isPostComposerOpen ? "" : "hidden"}><div class="composer"><select id="postCategory" class="input"><option value="">Select Category</option>${categories.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")}</select><input id="postTitle" class="input" placeholder="Post Title"><textarea id="postContent" class="input textarea" placeholder="Write something thoughtful..."></textarea><div class="composer-actions"><button class="btn btn-primary" onclick="createPost()">Publish</button><button class="btn btn-ghost" onclick="closePostComposer()">Cancel</button></div></div></div></div>`;
+    : `<div id="postComposerArea"><div class="composer-header"><div><h2>Start a Post</h2><p>Share updates, questions, or ideas with the community.</p></div><button id="postComposerToggle" class="btn btn-primary btn-small composer-toggle" onclick="openPostComposer()">Start a Post</button></div><div id="postComposerForm" class="composer-wrap" ${isPostComposerOpen ? "" : "hidden"}><div class="composer"><select id="postCategory" class="input"><option value="">Select Category</option>${categories.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")}</select><input id="postTitle" class="input" maxlength="${MAX_POST_TITLE_LENGTH}" placeholder="Post Title"><textarea id="postContent" class="input textarea" maxlength="${MAX_POST_CONTENT_LENGTH}" placeholder="Write something thoughtful..."></textarea><div class="input-hint">Post limit: ${MAX_POST_TITLE_LENGTH} characters for title, ${MAX_POST_CONTENT_LENGTH} for content.</div><div class="composer-actions"><button class="btn btn-primary" onclick="createPost()">Publish</button><button class="btn btn-ghost" onclick="closePostComposer()">Cancel</button></div></div></div></div>`;
   const messagesPanel = guest
     ? ""
     : `<aside id="messagesPanel" class="panel chat-panel ${isMessagesPanelOpen ? "" : "collapsed"}"><div class="panel-header"><div><h2>Messages</h2><div class="muted">Private conversations</div></div><button class="btn btn-ghost messages-toggle-btn icon-btn" aria-expanded="${isMessagesPanelOpen}" aria-label="Messages" onclick="toggleMessagesPanel()">${messageIconSvg}</button></div><div class="chat-shell"><div class="chat-sidebar" id="chatSidebar"></div><div class="chat-window" id="chatWindow"></div></div></aside>`;
@@ -381,6 +383,8 @@ async function createPost() {
   const content = document.getElementById("postContent").value.trim();
   const category = document.getElementById("postCategory").value;
   if (!title || !content) return setError("Please enter a title and content before publishing.", "Post incomplete", "warning");
+  if (title.length > MAX_POST_TITLE_LENGTH) return setError(`Post title must be ${MAX_POST_TITLE_LENGTH} characters or fewer.`, "Post too long", "warning");
+  if (content.length > MAX_POST_CONTENT_LENGTH) return setError(`Post content must be ${MAX_POST_CONTENT_LENGTH} characters or fewer.`, "Post too long", "warning");
   const result = await apiRequest("/posts", "POST", { title, content, categories: category ? [category] : [] });
   if (!result.ok) return setError(result.error, "Could not create post");
   document.getElementById("postTitle").value = "";
