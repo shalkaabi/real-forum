@@ -60,7 +60,7 @@ func GetChatUsers(hub *websocket.Hub) http.HandlerFunc {
 					(m.sender_id = ? AND m.receiver_id = u.id)
 					OR
 					(m.sender_id = u.id AND m.receiver_id = ?)
-				ORDER BY m.created_at DESC
+				ORDER BY m.created_at DESC, m.rowid DESC
 				LIMIT 1
 			)
 			WHERE u.id != ?

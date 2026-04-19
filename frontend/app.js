@@ -11,6 +11,8 @@ let lastPhoneLayout = window.matchMedia("(max-width: 640px)").matches;
 let postsRefreshTimer = null, categoriesRefreshTimer = null, notificationsRefreshTimer = null, chatUsersRefreshTimer = null;
 let activeError = null, notifications = [], postReactionCounts = {}, commentReactionCounts = {};
 let ws = null, chatUsers = [], selectedChatUserId = null, chatMessages = {}, chatOffsets = {}, chatHasMore = {}, chatLoading = {}, typingTimeouts = {}, typingThrottleByUser = {}, unreadChatCounts = {};
+let suppressChatHistoryLoadUntil = 0;
+let isLoggingOut = false;
 
 function isGuest() {
   return !currentUser;
@@ -69,7 +71,7 @@ function renderLogin() {
 
 function renderRegister() {
   clearError();
-  app.innerHTML = `<div class="auth-page"><div class="auth-card"><div class="brand"><div><div class="brand-title forum-word">Forum</div><div class="brand-sub">Create your professional profile.</div></div></div><h2 class="auth-title">Create account</h2><div id="statusBanner" class="status-banner-host"></div><div class="field"><label>Nickname *</label><input id="nick" class="input" placeholder="fatima_yaser"></div><div class="field"><label>Age *</label><input id="age" class="input" type="number" min="13" max="120" placeholder="18"></div><div class="field"><label>Gender *</label><select id="gender" class="input"><option value="">Select...</option><option value="Male">Male</option><option value="Female">Female</option></select></div><div class="field"><label>First name *</label><input id="fname" class="input" placeholder="First name"></div><div class="field"><label>Last name *</label><input id="lname" class="input" placeholder="Last name"></div><div class="field"><label>Email *</label><input id="email" class="input" placeholder="name@example.com"></div><div class="field"><label>Password *</label><input id="pass" class="input" type="password" placeholder="Min 8 chars, uppercase, lowercase, number, special char"></div><button class="btn btn-primary btn-block" onclick="register()">Register</button><p>Already have an account? <a href="#" onclick="renderLogin(); return false;">Sign in</a></p></div></div>`;
+  app.innerHTML = `<div class="auth-page"><div class="auth-card"><div class="brand"><div><div class="brand-title forum-word">Forum</div><div class="brand-sub">Create your professional profile.</div></div></div><h2 class="auth-title">Create account</h2><div id="statusBanner" class="status-banner-host"></div><div class="field"><label>Nickname *</label><input id="nick" class="input" placeholder="fatima_yaser"></div><div class="field"><label>Age *</label><input id="age" class="input" type="number" min="13" max="120" placeholder="18"></div><div class="field"><label>Gender *</label><select id="gender" class="input"><option value="">Select...</option><option value="Male">Male</option><option value="Female">Female</option></select></div><div class="field"><label>First name *</label><input id="fname" class="input" placeholder="First name"></div><div class="field"><label>Last name *</label><input id="lname" class="input" placeholder="Last name"></div><div class="field"><label>Email *</label><input id="email" class="input" placeholder="name@example.com"></div><div class="field"><label>Password *</label><input id="pass" class="input" type="password" placeholder="Min 8 chars, uppercase, lowercase, number, special char"></div><div class="field"><label>Confirm password *</label><input id="passConfirm" class="input" type="password" placeholder="Write the same password again"></div><button class="btn btn-primary btn-block" onclick="register()">Register</button><p>Already have an account? <a href="#" onclick="renderLogin(); return false;">Sign in</a></p></div></div>`;
 }
 
 async function continueAsGuest() {
@@ -96,8 +98,7 @@ function isPhoneLayout() {
 
 function syncResponsiveState(force = false) {
   const phone = isPhoneLayout();
-  if (phone && (force || !lastPhoneLayout)) isMessagesPanelOpen = false;
-  if (!phone) isMessagesPanelOpen = true;
+  isMessagesPanelOpen = true;
   isCategoryPanelOpen = true;
   lastPhoneLayout = phone;
 }
@@ -105,6 +106,7 @@ function syncResponsiveState(force = false) {
 function unreadNotificationsCount() { return notifications.filter((item) => !item.read).length; }
 
 function formatNotification(notification) {
+  if (notification.type === "message") return `${notification.actor} sent you a private message.`;
   if (notification.type === "comment") return `${notification.actor} commented on your post.`;
   const action = notification.type === "dislike" ? "disliked" : "liked";
   if (notification.comment_id) return `${notification.actor} ${action} your comment.`;
@@ -120,7 +122,7 @@ function renderNotifications() {
   if (!isNotificationsOpen) { tray.innerHTML = ""; return; }
   tray.innerHTML = !notifications.length
     ? `<div class="notifications-card"><div class="empty">No notifications yet.</div></div>`
-    : `<div class="notifications-card">${notifications.map((n) => `<button class="notification-item ${n.read ? "" : "unread"}" onclick="markNotificationRead('${n.id}')"><div class="notification-title">${escapeHtml(formatNotification(n))}</div><div class="notification-time">${escapeHtml(formatMessageTime(n.created_at))}</div></button>`).join("")}</div>`;
+    : `<div class="notifications-card">${notifications.map((n) => `<button class="notification-item ${n.read ? "" : "unread"}" onclick='handleNotificationClick(${JSON.stringify(n.id)})'><div class="notification-title">${escapeHtml(formatNotification(n))}</div><div class="notification-time">${escapeHtml(formatMessageTime(n.created_at))}</div></button>`).join("")}</div>`;
 }
 
 async function renderForum() {
@@ -185,10 +187,12 @@ function startLiveSync() {
 
 async function register() {
   clearError();
+  const password = document.getElementById("pass").value;
+  const passwordConfirm = document.getElementById("passConfirm").value;
   const user = {
     nickname: document.getElementById("nick").value.trim(),
     email: document.getElementById("email").value.trim(),
-    password: document.getElementById("pass").value,
+    password,
     first_name: document.getElementById("fname").value.trim(),
     last_name: document.getElementById("lname").value.trim(),
     age: parseInt(document.getElementById("age").value, 10),
@@ -196,6 +200,12 @@ async function register() {
   };
   if (!user.nickname || !user.email || !user.password || !user.first_name || !user.last_name || !user.gender || !Number.isFinite(user.age)) {
     return setError("Please complete every required registration field.", "Missing information", "warning");
+  }
+  if (!passwordConfirm) {
+    return setError("Please confirm your password.", "Missing information", "warning");
+  }
+  if (user.password !== passwordConfirm) {
+    return setError("The two passwords do not match. Please write the same password in both fields.", "Password mismatch", "warning");
   }
   if (!isValidNickname(user.nickname)) {
     return setError("Use 3-20 characters: letters, numbers, dot, dash, or underscore. Emails are not allowed as nicknames.", "Invalid nickname", "warning");
@@ -221,6 +231,7 @@ async function login() {
 }
 
 async function logout() {
+  isLoggingOut = true;
   if (ws) { ws.close(); ws = null; }
   stopLiveSync();
   await apiRequest("/logout", "POST");
@@ -230,7 +241,9 @@ async function logout() {
   isNotificationsOpen = false;
   isPostComposerOpen = false;
   chatUsers = []; chatMessages = {}; chatOffsets = {}; chatHasMore = {}; chatLoading = {}; typingTimeouts = {}; typingThrottleByUser = {};
+  clearError();
   await renderForum();
+  isLoggingOut = false;
 }
 
 async function loadCategories() {
@@ -263,6 +276,16 @@ async function markNotificationRead(id) {
   if (!result.ok) return setError(result.error, "Notification update failed");
   notifications = notifications.map((item) => item.id === id ? { ...item, read: true } : item);
   renderNotifications();
+}
+
+async function handleNotificationClick(id) {
+  const notification = notifications.find((item) => item.id === id);
+  await markNotificationRead(id);
+  if (notification?.type === "message" && notification.actor_id) {
+    isNotificationsOpen = false;
+    renderNotifications();
+    await openChat(notification.actor_id);
+  }
 }
 
 function renderCategoryFilters() {
@@ -315,6 +338,18 @@ function toggleCategoryPanel() { isCategoryPanelOpen = true; updateLayoutVisibil
 function toggleMessagesPanel() {
   isMessagesPanelOpen = isPhoneLayout() ? !isMessagesPanelOpen : true;
   updateLayoutVisibility();
+  if (isMessagesPanelOpen && isPhoneLayout()) {
+    scrollMessagesPanelIntoView();
+  }
+}
+
+function scrollMessagesPanelIntoView() {
+  requestAnimationFrame(() => {
+    const messagesPanel = document.getElementById("messagesPanel");
+    if (!messagesPanel) return;
+    messagesPanel.scrollIntoView({ behavior: "smooth", block: "end" });
+    scrollChatToBottom();
+  });
 }
 
 function getFilteredPosts() {
@@ -464,7 +499,10 @@ function connectWebSocket() {
   ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
   ws.onmessage = (event) => { try { handleWebSocketMessage(JSON.parse(event.data)); } catch { setError("We received an invalid realtime event.", "Realtime issue"); } };
   ws.onclose = () => { if (currentUser) setTimeout(() => connectWebSocket(), 3000); };
-  ws.onerror = () => setError("Realtime chat connection is unstable. We will keep trying to reconnect.", "Chat connection", "warning");
+  ws.onerror = () => {
+    if (!currentUser || isLoggingOut) return;
+    setError("Realtime chat connection is unstable. We will keep trying to reconnect.", "Chat connection", "warning");
+  };
 }
 
 function handleWebSocketMessage(data) {
@@ -483,8 +521,14 @@ function handleWebSocketMessage(data) {
 
 function handleIncomingMessage(data) {
   if (!data.sender_id) return;
-  if (!chatMessages[data.sender_id]) chatMessages[data.sender_id] = [];
-  chatMessages[data.sender_id].push({ sender_id: data.sender_id, sender_nickname: data.sender_nickname || "Unknown", content: data.content || "", created_at: data.created_at || new Date().toISOString() });
+  mergeChatMessage(data.sender_id, {
+    id: data.id,
+    sender_id: data.sender_id,
+    sender_nickname: data.sender_nickname || "Unknown",
+    receiver_id: currentUser?.id,
+    content: data.content || "",
+    created_at: data.created_at || new Date().toISOString(),
+  });
   updateChatUserPreview(data.sender_id, data.content || "", data.created_at || new Date().toISOString());
   if (selectedChatUserId !== data.sender_id) unreadChatCounts[data.sender_id] = (unreadChatCounts[data.sender_id] || 0) + 1;
   renderChatSidebar();
@@ -494,13 +538,40 @@ function handleIncomingMessage(data) {
 function handleSentMessage(data) {
   const receiverId = data.receiver_id;
   if (!receiverId) return;
-  if (!chatMessages[receiverId]) chatMessages[receiverId] = [];
-  const last = chatMessages[receiverId][chatMessages[receiverId].length - 1];
-  if (!last || last.content !== data.content || last.sender_id !== currentUser?.id) {
-    chatMessages[receiverId].push({ sender_id: currentUser.id, sender_nickname: currentUser.nickname, content: data.content || "", created_at: data.created_at || new Date().toISOString() });
-  }
+  mergeChatMessage(receiverId, {
+    id: data.id,
+    client_message_id: data.client_message_id,
+    sender_id: currentUser.id,
+    sender_nickname: currentUser.nickname,
+    receiver_id: receiverId,
+    content: data.content || "",
+    created_at: data.created_at || new Date().toISOString(),
+  });
   updateChatUserPreview(receiverId, data.content || "", data.created_at || new Date().toISOString());
   renderChatSidebar();
+  if (selectedChatUserId === receiverId) { renderChatWindow(); scrollChatToBottom(); }
+}
+
+function makeClientMessageId() {
+  if (window.crypto?.randomUUID) return window.crypto.randomUUID();
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function mergeChatMessage(userId, message) {
+  if (!userId || !message) return;
+  if (!chatMessages[userId]) chatMessages[userId] = [];
+  const messages = chatMessages[userId];
+  const byClientId = message.client_message_id
+    ? messages.findIndex((item) => item.client_message_id === message.client_message_id)
+    : -1;
+  const byId = message.id ? messages.findIndex((item) => item.id === message.id) : -1;
+  const index = byClientId >= 0 ? byClientId : byId;
+  if (index >= 0) {
+    messages[index] = { ...messages[index], ...message, pending: !!message.pending };
+  } else {
+    messages.push({ ...message, pending: !!message.pending });
+  }
+  messages.sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
 }
 
 function handlePresenceEvent(data) {
@@ -561,9 +632,13 @@ function handleTypingEvent(senderId) {
 async function loadChatUsers() {
   const result = await apiRequest("/chat/users", "GET");
   if (result.ok && Array.isArray(result.data)) {
+    const selectedUser = selectedChatUserId ? chatUsers.find((user) => user.user_id === selectedChatUserId) : null;
     chatUsers = result.data;
+    if (selectedUser && !chatUsers.some((user) => user.user_id === selectedChatUserId)) {
+      chatUsers.push(selectedUser);
+      sortChatUsers();
+    }
     renderChatSidebar();
-    if (selectedChatUserId && !chatUsers.some((user) => user.user_id === selectedChatUserId)) { selectedChatUserId = null; renderChatWindow(); }
   }
   return result;
 }
@@ -601,6 +676,15 @@ function renderChatSidebar() {
     return `<button class="chat-user ${selectedChatUserId === user.user_id ? "active" : ""} ${unread ? "has-unread" : ""} ${user.online ? "" : "offline"}" onclick="openChat('${user.user_id}')"><div class="chat-user-top"><span class="chat-user-name">${escapeHtml(user.nickname)}</span><div class="chat-user-top-right">${unread ? `<span class="chat-unread-badge">+${unread}</span>` : ""}<span class="chat-user-status ${user.online ? "online" : "offline"}">${user.online ? "Online" : "Offline"}</span></div></div><div class="chat-user-preview">${preview}</div></button>`;
   }).join("");
   sidebar.innerHTML = `${options}<div class="chat-user-list">${list}</div>`;
+  keepActiveChatUserVisible();
+}
+
+function keepActiveChatUserVisible() {
+  if (!selectedChatUserId || !isPhoneLayout()) return;
+  requestAnimationFrame(() => {
+    const activeUser = document.querySelector(".chat-user.active");
+    if (activeUser) activeUser.scrollIntoView({ behavior: "auto", block: "nearest", inline: "nearest" });
+  });
 }
 
 function showOfflineChatNotice(userId) {
@@ -612,6 +696,15 @@ function showOfflineChatNotice(userId) {
 async function openChat(userId) {
   const user = chatUsers.find((item) => item.user_id === userId);
   if (!user) return;
+  if (selectedChatUserId === userId && chatMessages[userId]) {
+    isMessagesPanelOpen = true;
+    unreadChatCounts[userId] = 0;
+    updateLayoutVisibility();
+    renderChatSidebar();
+    renderChatWindow();
+    if (isPhoneLayout()) scrollChatWindowIntoView();
+    return;
+  }
   selectedChatUserId = userId;
   isMessagesPanelOpen = true;
   unreadChatCounts[userId] = 0;
@@ -622,13 +715,23 @@ async function openChat(userId) {
   renderChatSidebar();
   renderChatWindow();
   await loadChatHistory(userId, true);
+  if (isPhoneLayout()) scrollChatWindowIntoView();
+}
+
+function scrollChatWindowIntoView() {
+  requestAnimationFrame(() => {
+    const chatWindow = document.getElementById("chatWindow");
+    if (!chatWindow) return;
+    chatWindow.scrollIntoView({ behavior: "smooth", block: "start" });
+    scrollChatToBottom();
+  });
 }
 
 async function loadChatHistory(userId, reset = false) {
   if (!userId || chatLoading[userId]) return;
   if (!reset && chatHasMore[userId] === false) return;
   chatLoading[userId] = true;
-  const offset = reset ? 0 : (chatOffsets[userId] || 0);
+  const offset = reset ? 0 : (chatMessages[userId] || []).filter((message) => message.id).length;
   const result = await apiRequest(`/messages?user_id=${encodeURIComponent(userId)}&limit=10&offset=${offset}`, "GET");
   chatLoading[userId] = false;
   if (result.status === 401) {
@@ -637,7 +740,10 @@ async function loadChatHistory(userId, reset = false) {
   }
   if (!result.ok || !Array.isArray(result.data)) return setError(result.error || "Could not load chat history.", "Chat history");
   const incoming = result.data;
-  chatMessages[userId] = reset ? incoming : [...incoming, ...(chatMessages[userId] || [])];
+  const existing = reset ? [] : (chatMessages[userId] || []);
+  const seen = new Set(existing.map((message) => message.id).filter(Boolean));
+  const nextIncoming = incoming.filter((message) => !message.id || !seen.has(message.id));
+  chatMessages[userId] = reset ? incoming : [...nextIncoming, ...existing];
   chatOffsets[userId] = offset + incoming.length;
   chatHasMore[userId] = incoming.length === 10;
   if (selectedChatUserId === userId) { renderChatWindow(); if (reset) scrollChatToBottom(); }
@@ -668,6 +774,7 @@ function attachHistoryScroll() {
   if (!messagesDiv || !selectedChatUserId) return;
   const userId = selectedChatUserId;
   const onScroll = throttle(async () => {
+    if (Date.now() < suppressChatHistoryLoadUntil) return;
     if (messagesDiv.scrollTop > 30 || !chatHasMore[userId] || chatLoading[userId]) return;
     const previousHeight = messagesDiv.scrollHeight;
     await loadChatHistory(userId, false);
@@ -678,8 +785,13 @@ function attachHistoryScroll() {
 }
 
 function scrollChatToBottom() {
-  const messagesDiv = document.getElementById("chatMessages");
-  if (messagesDiv) messagesDiv.scrollTop = messagesDiv.scrollHeight;
+  suppressChatHistoryLoadUntil = Date.now() + 400;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      const messagesDiv = document.getElementById("chatMessages");
+      if (messagesDiv) messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    });
+  });
 }
 
 function handleChatInputTyping() {
@@ -702,13 +814,16 @@ function sendMessage() {
   const user = chatUsers.find((item) => item.user_id === selectedChatUserId);
   if (!user?.online) return showOfflineChatNotice(selectedChatUserId);
   if (!ws || ws.readyState !== WebSocket.OPEN) return setError("Chat connection is not ready yet. Please try again.", "Chat unavailable");
-  if (!chatMessages[selectedChatUserId]) chatMessages[selectedChatUserId] = [];
-  chatMessages[selectedChatUserId].push({ sender_id: currentUser.id, sender_nickname: currentUser.nickname, content: message, created_at: new Date().toISOString() });
-  ws.send(JSON.stringify({ type: "message", receiver_id: selectedChatUserId, content: message }));
+  const receiverId = selectedChatUserId;
+  const clientMessageId = makeClientMessageId();
+  const createdAt = new Date().toISOString();
+  mergeChatMessage(receiverId, { client_message_id: clientMessageId, sender_id: currentUser.id, sender_nickname: currentUser.nickname, receiver_id: receiverId, content: message, created_at: createdAt, pending: true });
+  ws.send(JSON.stringify({ type: "message", client_message_id: clientMessageId, receiver_id: receiverId, content: message }));
   input.value = "";
   renderChatWindow();
   scrollChatToBottom();
-  loadChatUsers();
+  updateChatUserPreview(receiverId, message, createdAt);
+  renderChatSidebar();
 }
 
 function throttle(fn, wait) {

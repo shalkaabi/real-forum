@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 // Notification represents a notification in API response
 type Notification struct {
 	ID        string `json:"id"`
+	ActorID   string `json:"actor_id"`
 	Actor     string `json:"actor"`
 	PostID    string `json:"post_id,omitempty"`
 	CommentID string `json:"comment_id,omitempty"`
@@ -33,7 +35,7 @@ func GetNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := database.DB.Query(`
-		SELECT n.id, u.nickname, n.post_id, n.comment_id,
+		SELECT n.id, n.actor_id, u.nickname, n.post_id, n.comment_id,
 		       n.type, n.read, n.created_at
 		FROM notifications n
 		JOIN users u ON n.actor_id = u.id
@@ -53,7 +55,10 @@ func GetNotifications(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var n Notification
 		var read int
-		rows.Scan(&n.ID, &n.Actor, &n.PostID, &n.CommentID, &n.Type, &read, &n.CreatedAt)
+		var postID, commentID sql.NullString
+		rows.Scan(&n.ID, &n.ActorID, &n.Actor, &postID, &commentID, &n.Type, &read, &n.CreatedAt)
+		n.PostID = postID.String
+		n.CommentID = commentID.String
 		n.Read = read == 1
 		notifications = append(notifications, n)
 	}
@@ -83,10 +88,18 @@ func MarkNotificationRead(userID, notificationID string) error {
 // CreateNotification creates a new notification
 func CreateNotification(userID, actorID, notificationType, postID, commentID string) error {
 	id := uuid.New().String()
+	var postValue interface{}
+	var commentValue interface{}
+	if postID != "" {
+		postValue = postID
+	}
+	if commentID != "" {
+		commentValue = commentID
+	}
 	_, err := database.DB.Exec(`
 		INSERT INTO notifications (id, user_id, actor_id, post_id, comment_id, type)
 		VALUES (?, ?, ?, ?, ?, ?)`,
-		id, userID, actorID, postID, commentID, notificationType,
+		id, userID, actorID, postValue, commentValue, notificationType,
 	)
 	if err == nil {
 		if notification, fetchErr := GetNotificationByID(id); fetchErr == nil && notification != nil {
@@ -115,17 +128,20 @@ func NotificationExists(notificationID string) (bool, error) {
 func GetNotificationByID(notificationID string) (*Notification, error) {
 	var n Notification
 	var read int
+	var postID, commentID sql.NullString
 	err := database.DB.QueryRow(`
-		SELECT n.id, u.nickname, n.post_id, n.comment_id, n.type, n.read, n.created_at
+		SELECT n.id, n.actor_id, u.nickname, n.post_id, n.comment_id, n.type, n.read, n.created_at
 		FROM notifications n
 		JOIN users u ON n.actor_id = u.id
 		WHERE n.id = ?
-	`, notificationID).Scan(&n.ID, &n.Actor, &n.PostID, &n.CommentID, &n.Type, &read, &n.CreatedAt)
+	`, notificationID).Scan(&n.ID, &n.ActorID, &n.Actor, &postID, &commentID, &n.Type, &read, &n.CreatedAt)
 
 	if err != nil {
 		return nil, err
 	}
 
+	n.PostID = postID.String
+	n.CommentID = commentID.String
 	n.Read = read == 1
 	return &n, nil
 }

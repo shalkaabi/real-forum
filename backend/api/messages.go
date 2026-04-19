@@ -59,7 +59,7 @@ func GetChatHistory(w http.ResponseWriter, r *http.Request) {
 			(m.sender_id = ? AND m.receiver_id = ?)
 			OR
 			(m.sender_id = ? AND m.receiver_id = ?)
-		ORDER BY m.created_at DESC
+		ORDER BY m.created_at DESC, m.rowid DESC
 		LIMIT ? OFFSET ?
 	`, currentUserID, otherUserID, otherUserID, currentUserID, limit, offset)
 
@@ -69,7 +69,7 @@ func GetChatHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
-	var messages []ChatMessage
+	messages := []ChatMessage{}
 
 	for rows.Next() {
 		var msg ChatMessage

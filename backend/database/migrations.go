@@ -109,7 +109,7 @@ func RunMigrations() {
     actor_id TEXT NOT NULL,        
     post_id TEXT,                 
     comment_id TEXT,              
-    type TEXT NOT NULL CHECK(type IN ('like', 'dislike', 'comment')),  
+    type TEXT NOT NULL CHECK(type IN ('like', 'dislike', 'comment', 'message')),  
     read INTEGER DEFAULT 0,        -- 0 = unread, 1 = read
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(user_id) REFERENCES users(id),
@@ -148,15 +148,15 @@ ON messages(sender_id, receiver_id, created_at);`,
 			log.Fatal("Migration error:", err)
 		}
 	}
-	ensureDislikeNotificationsSupported()
+	ensureNotificationTypesSupported()
 
 	log.Println("Database migrations completed successfully")
 }
 
-func ensureDislikeNotificationsSupported() {
+func ensureNotificationTypesSupported() {
 	var tableSQL string
 	err := DB.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notifications'`).Scan(&tableSQL)
-	if err != nil || strings.Contains(tableSQL, "'dislike'") {
+	if err != nil || (strings.Contains(tableSQL, "'dislike'") && strings.Contains(tableSQL, "'message'")) {
 		return
 	}
 
@@ -168,7 +168,7 @@ func ensureDislikeNotificationsSupported() {
 			actor_id TEXT NOT NULL,
 			post_id TEXT,
 			comment_id TEXT,
-			type TEXT NOT NULL CHECK(type IN ('like', 'dislike', 'comment')),
+			type TEXT NOT NULL CHECK(type IN ('like', 'dislike', 'comment', 'message')),
 			read INTEGER DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			FOREIGN KEY(user_id) REFERENCES users(id),

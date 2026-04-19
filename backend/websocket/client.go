@@ -18,9 +18,10 @@ type Client struct {
 }
 
 type WSMessage struct {
-	Type       string `json:"type"` // "message" or "typing"
-	ReceiverID string `json:"receiver_id"`
-	Content    string `json:"content,omitempty"`
+	Type            string `json:"type"` // "message" or "typing"
+	ClientMessageID string `json:"client_message_id,omitempty"`
+	ReceiverID      string `json:"receiver_id"`
+	Content         string `json:"content,omitempty"`
 }
 
 func (c *Client) ReadPump() {
@@ -70,15 +71,17 @@ func (c *Client) ReadPump() {
 		}
 
 		messageID := uuid.New().String()
+		createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 
 		// Handle regular message - save to DB
 		_, err = database.DB.Exec(`
-			INSERT INTO messages (id, sender_id, receiver_id, content)
-			VALUES (?, ?, ?, ?)`,
+			INSERT INTO messages (id, sender_id, receiver_id, content, created_at)
+			VALUES (?, ?, ?, ?, ?)`,
 			messageID,
 			c.UserID,
 			msg.ReceiverID,
 			msg.Content,
+			createdAt,
 		)
 		if err != nil {
 			log.Println("Failed to save message:", err)
@@ -89,23 +92,68 @@ func (c *Client) ReadPump() {
 		if err := database.DB.QueryRow(`SELECT nickname FROM users WHERE id = ?`, c.UserID).Scan(&senderNickname); err != nil {
 			senderNickname = "Unknown"
 		}
-		createdAt := time.Now().UTC().Format(time.RFC3339)
-
-		c.Hub.SendToUser(msg.ReceiverID, map[string]string{
-			"type":            "message",
+		messagePayload := map[string]string{
+			"id":              messageID,
 			"sender_id":       c.UserID,
 			"sender_nickname": senderNickname,
-			"content":         msg.Content,
-			"created_at":      createdAt,
-		})
-		c.Hub.SendToUser(c.UserID, map[string]string{
-			"type":            "message_sent",
 			"receiver_id":     msg.ReceiverID,
-			"sender_nickname": senderNickname,
 			"content":         msg.Content,
 			"created_at":      createdAt,
+		}
+
+		notificationDone := make(chan error, 1)
+		go func() {
+			notificationDone <- createMessageNotification(msg.ReceiverID, c.UserID, senderNickname)
+		}()
+
+		messagePayload["type"] = "message"
+		c.Hub.SendToUser(msg.ReceiverID, messagePayload)
+
+		messagePayload["type"] = "message_sent"
+		messagePayload["client_message_id"] = msg.ClientMessageID
+		c.Hub.SendToUser(c.UserID, messagePayload)
+
+		if err := <-notificationDone; err != nil {
+			log.Println("Failed to create message notification:", err)
+		}
+	}
+}
+
+func createMessageNotification(receiverID, senderID, senderNickname string) error {
+	notificationID := uuid.New().String()
+	_, err := database.DB.Exec(`
+		INSERT INTO notifications (id, user_id, actor_id, type)
+		VALUES (?, ?, ?, ?)`,
+		notificationID,
+		receiverID,
+		senderID,
+		"message",
+	)
+	if err != nil {
+		return err
+	}
+
+	var createdAt string
+	if err := database.DB.QueryRow(`SELECT created_at FROM notifications WHERE id = ?`, notificationID).Scan(&createdAt); err != nil {
+		createdAt = time.Now().UTC().Format(time.RFC3339)
+	}
+
+	cachedHub := GetHub()
+	if cachedHub != nil {
+		cachedHub.SendToUser(receiverID, map[string]interface{}{
+			"type": "notification",
+			"notification": map[string]interface{}{
+				"id":         notificationID,
+				"actor_id":   senderID,
+				"actor":      senderNickname,
+				"type":       "message",
+				"read":       false,
+				"created_at": createdAt,
+			},
 		})
 	}
+
+	return nil
 }
 
 func (c *Client) WritePump() {
