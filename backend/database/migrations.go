@@ -7,12 +7,15 @@ import (
 
 // RunMigrations creates all the tables for the real-time forum project
 func RunMigrations() {
-	// Enable foreign key support
+	// Enable foreign key support so SQLite enforces relations between
+	// users, posts, comments, reactions, notifications, and messages.
 	_, err := DB.Exec(`PRAGMA foreign_keys = ON;`)
 	if err != nil {
 		log.Fatal("Failed to enable foreign keys:", err)
 	}
 
+	// Each CREATE TABLE IF NOT EXISTS query is safe to run every startup.
+	// Existing tables stay untouched, and missing tables are created.
 	queries := []string{
 		// USERS
 		`CREATE TABLE IF NOT EXISTS users (

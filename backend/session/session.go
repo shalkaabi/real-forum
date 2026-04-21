@@ -10,6 +10,8 @@ import (
 
 // CheckSession verifies the session cookie and returns the user ID
 func CheckSession(r *http.Request) (string, error) {
+	// Protected routes call this function to identify the logged-in user.
+	// The browser sends this cookie automatically after a successful login.
 	cookie, err := r.Cookie("session_id")
 	if err != nil {
 		return "", errors.New("no session cookie found")
@@ -17,6 +19,8 @@ func CheckSession(r *http.Request) (string, error) {
 
 	var userID string
 	var expiresAt string
+	// The cookie only contains the session ID. The user ID is looked up
+	// server-side so users cannot choose their own identity from the browser.
 	err = database.DB.QueryRow(`
 		SELECT user_id, expires_at FROM sessions WHERE id = ?`,
 		cookie.Value,

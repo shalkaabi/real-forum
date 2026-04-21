@@ -57,7 +57,8 @@ func LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Set cookie
+	// Set an HttpOnly cookie so the browser automatically sends the session
+	// on later requests, while JavaScript cannot read the cookie value.
 	http.SetCookie(w, &http.Cookie{
 		Name:     "session_id",
 		Value:    sessionID,

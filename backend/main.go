@@ -13,10 +13,13 @@ import (
 )
 
 func main() {
+	// The server starts by preparing the database before accepting requests.
+	// InitDB opens the SQLite file, and RunMigrations creates missing tables.
 	database.InitDB()        // Open DB connection
 	database.RunMigrations() // Create tables
 
-	// WebSocket
+	// WebSocket hub keeps all live client connections in one place.
+	// It runs in its own goroutine so normal HTTP routes can keep responding.
 	hub := websocket.NewHub()
 	go hub.Run()
 
@@ -41,7 +44,8 @@ func main() {
 	// Serve avatars
 	http.Handle("/uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./backend/uploads"))))
 
-	// Routes
+	// Routes connect browser requests to their backend handlers.
+	// Each handler checks the HTTP method it supports, such as GET or POST.
 
 	http.HandleFunc("/protected-route", handlers.ProtectedRouteHandler)
 	http.HandleFunc("/register", handlers.RegisterHandler)
@@ -59,6 +63,8 @@ func main() {
 
 	http.HandleFunc("/user/online", api.GetOnlineUsers(hub))
 	http.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		// /ws is the real-time endpoint. It upgrades HTTP to WebSocket
+		// after checking the user's session cookie.
 		websocket.ServeWS(hub, w, r)
 	})
 

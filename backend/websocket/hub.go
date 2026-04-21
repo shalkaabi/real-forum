@@ -6,7 +6,9 @@ import (
 )
 
 type Hub struct {
-	Clients    map[string]map[*Client]bool
+	Clients map[string]map[*Client]bool
+	// Register and Unregister are channels used to safely send connection
+	// events into the hub goroutine.
 	Register   chan *Client
 	Unregister chan *Client
 	mu         sync.RWMutex
@@ -30,6 +32,8 @@ func GetHub() *Hub {
 
 func (h *Hub) Run() {
 	for {
+		// select waits for the next connection event. This loop is the center
+		// of the real-time system and keeps online users synchronized.
 		select {
 		case client := <-h.Register:
 			h.mu.Lock()
@@ -70,6 +74,7 @@ func (h *Hub) IsOnline(userID string) bool {
 }
 
 func (h *Hub) SendToUser(userID string, payload interface{}) {
+	// Convert Go data into JSON before sending it through the WebSocket.
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return
@@ -78,6 +83,8 @@ func (h *Hub) SendToUser(userID string, payload interface{}) {
 	h.mu.RLock()
 	connections := h.Clients[userID]
 	for client := range connections {
+		// Non-blocking send: if one connection is slow, it should not freeze
+		// the hub or other users' messages.
 		select {
 		case client.Send <- data:
 		default:

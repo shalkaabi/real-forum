@@ -21,6 +21,8 @@ function isGuest() {
 }
 
 async function apiRequest(endpoint, method = "GET", body = null) {
+  // fetch sends normal HTTP requests to the Go backend routes.
+  // credentials: "include" makes the browser send the session cookie too.
   const options = { method, headers: { "Content-Type": "application/json" }, credentials: "include" };
   if (body) options.body = JSON.stringify(body);
   try {
@@ -500,6 +502,8 @@ async function reactToComment(commentId, reaction) {
 function connectWebSocket() {
   if (ws && ws.readyState === WebSocket.OPEN) return;
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+  // This opens the browser side of the real-time connection to backend /ws.
+  // The session cookie is sent automatically with the WebSocket handshake.
   ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
   ws.onmessage = (event) => { try { handleWebSocketMessage(JSON.parse(event.data)); } catch { setError("We received an invalid realtime event.", "Realtime issue"); } };
   ws.onclose = () => { if (currentUser) setTimeout(() => connectWebSocket(), 3000); };
@@ -510,6 +514,8 @@ function connectWebSocket() {
 }
 
 function handleWebSocketMessage(data) {
+  // The backend sends different event types through the same WebSocket.
+  // This dispatcher sends each event to the correct UI update function.
   if (data.type === "typing") return handleTypingEvent(data.sender_id);
   if (data.type === "presence") return handlePresenceEvent(data);
   if (data.type === "notification") return handleNotificationEvent(data.notification);
@@ -821,7 +827,10 @@ function sendMessage() {
   const receiverId = selectedChatUserId;
   const clientMessageId = makeClientMessageId();
   const createdAt = new Date().toISOString();
+  // Add the message immediately as pending for a faster user experience.
+  // The backend later confirms it with a real database ID.
   mergeChatMessage(receiverId, { client_message_id: clientMessageId, sender_id: currentUser.id, sender_nickname: currentUser.nickname, receiver_id: receiverId, content: message, created_at: createdAt, pending: true });
+  // Send the message data through WebSocket instead of HTTP so it arrives live.
   ws.send(JSON.stringify({ type: "message", client_message_id: clientMessageId, receiver_id: receiverId, content: message }));
   input.value = "";
   renderChatWindow();

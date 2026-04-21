@@ -119,11 +119,14 @@ func RegisterUser(input RegisterInput) error {
 		}
 	}
 
+	// Store only a bcrypt hash, never the original password text.
+	// bcrypt also adds a salt internally, which protects repeated passwords.
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return errors.New("failed to hash password")
 	}
 
+	// UUID gives each user a unique text ID that is hard to guess.
 	id := uuid.New().String()
 
 	_, err = database.DB.Exec(`
@@ -148,6 +151,7 @@ type LoginResult struct {
 // LoginUser authenticates a user and returns session info
 func LoginUser(input LoginInput) (string, error) {
 	var id, hashedPassword string
+	// The identifier can be either nickname or email, so the query checks both.
 	err := database.DB.QueryRow(`
 		SELECT id, password_hash FROM users WHERE nickname = ? OR email = ?`,
 		input.Identifier, input.Identifier,
@@ -160,11 +164,14 @@ func LoginUser(input LoginInput) (string, error) {
 		return "", errors.New("database error")
 	}
 
+	// CompareHashAndPassword checks the typed password against the saved hash.
+	// If it fails, we return the same error as a missing user for security.
 	if err := bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(input.Password)); err != nil {
 		return "", errors.New("invalid credentials")
 	}
 
-	// Create session
+	// Create a random session ID after successful login. The browser stores
+	// this ID as a cookie, while the server stores it in the sessions table.
 	sessionID := uuid.New().String()
 	_, err = database.DB.Exec(`
 		INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, datetime('now', '+24 hours'))`,

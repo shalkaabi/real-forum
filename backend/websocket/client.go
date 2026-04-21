@@ -26,12 +26,14 @@ type WSMessage struct {
 
 func (c *Client) ReadPump() {
 	defer func() {
+		// When reading stops, remove this connection from the hub and close it.
 		c.Hub.Unregister <- c
 		c.Conn.Close()
 	}()
 
 	for {
 		var msg WSMessage
+		// ReadJSON waits for a JSON message from the browser WebSocket.
 		err := c.Conn.ReadJSON(&msg)
 		if err != nil {
 			log.Println("Read error:", err)
@@ -73,7 +75,8 @@ func (c *Client) ReadPump() {
 		messageID := uuid.New().String()
 		createdAt := time.Now().UTC().Format(time.RFC3339Nano)
 
-		// Handle regular message - save to DB
+		// Save the chat message first so it remains available in history
+		// even after users refresh or reconnect later.
 		_, err = database.DB.Exec(`
 			INSERT INTO messages (id, sender_id, receiver_id, content, created_at)
 			VALUES (?, ?, ?, ?, ?)`,
@@ -101,6 +104,8 @@ func (c *Client) ReadPump() {
 			"created_at":      createdAt,
 		}
 
+		// Create the notification in a goroutine while the message is sent.
+		// The small channel lets us receive the result before the loop continues.
 		notificationDone := make(chan error, 1)
 		go func() {
 			notificationDone <- createMessageNotification(msg.ReceiverID, c.UserID, senderNickname)
@@ -158,6 +163,8 @@ func createMessageNotification(receiverID, senderID, senderNickname string) erro
 
 func (c *Client) WritePump() {
 	for message := range c.Send {
+		// Every item placed in c.Send becomes one WebSocket text message
+		// delivered to this user's browser.
 		c.Conn.WriteMessage(websocket.TextMessage, message)
 	}
 }
