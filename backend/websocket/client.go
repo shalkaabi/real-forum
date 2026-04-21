@@ -48,9 +48,14 @@ func (c *Client) ReadPump() {
 			if !c.Hub.IsOnline(msg.ReceiverID) {
 				continue
 			}
+			var senderNickname string
+			if err := database.DB.QueryRow(`SELECT nickname FROM users WHERE id = ?`, c.UserID).Scan(&senderNickname); err != nil {
+				senderNickname = "Unknown"
+			}
 			c.Hub.SendToUser(msg.ReceiverID, map[string]string{
-				"type":      "typing",
-				"sender_id": c.UserID,
+				"type":            "typing",
+				"sender_id":       c.UserID,
+				"sender_nickname": senderNickname,
 			})
 			continue
 		}

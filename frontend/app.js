@@ -516,7 +516,7 @@ function connectWebSocket() {
 function handleWebSocketMessage(data) {
   // The backend sends different event types through the same WebSocket.
   // This dispatcher sends each event to the correct UI update function.
-  if (data.type === "typing") return handleTypingEvent(data.sender_id);
+  if (data.type === "typing") return handleTypingEvent(data.sender_id, data.sender_nickname);
   if (data.type === "presence") return handlePresenceEvent(data);
   if (data.type === "notification") return handleNotificationEvent(data.notification);
   if (data.type === "comment_created") return handleCommentCreatedEvent(data);
@@ -632,8 +632,11 @@ async function handlePostDeletedEvent(data) {
   renderFeed(true);
 }
 
-function handleTypingEvent(senderId) {
+function handleTypingEvent(senderId, senderNickname = "") {
   if (!senderId) return;
+  if (senderNickname) {
+    chatUsers = chatUsers.map((user) => user.user_id === senderId ? { ...user, nickname: senderNickname } : user);
+  }
   if (typingTimeouts[senderId]) clearTimeout(typingTimeouts[senderId]);
   typingTimeouts[senderId] = setTimeout(() => { delete typingTimeouts[senderId]; if (selectedChatUserId === senderId) renderChatWindow(); }, 700);
   if (selectedChatUserId === senderId) renderChatWindow();
@@ -767,10 +770,13 @@ function renderChatWindow() {
   const messages = chatMessages[selectedChatUserId] || [];
   const isTyping = !!typingTimeouts[selectedChatUserId];
   const canChat = !!user?.online;
+  const latestIncomingMessage = [...messages].reverse().find((message) => message.sender_id === selectedChatUserId && message.sender_nickname);
+  const typingName = user?.nickname || latestIncomingMessage?.sender_nickname || "User";
+  const typingLabel = `${typingName} is typing...`;
   const inputArea = canChat
     ? `<div class="chat-input"><textarea id="chatInput" rows="1" placeholder="Type a message..." onkeydown="handleChatInputKey(event)" oninput="handleChatInputTyping()"></textarea><button class="chat-send" onclick="sendMessage()">Send</button></div>`
     : `<div class="chat-input disabled"><textarea rows="1" disabled placeholder="This user is offline"></textarea><button class="chat-send" disabled>Send</button></div>`;
-  chat.innerHTML = `<div class="chat-room"><div class="chat-header"><div><h3 class="chat-title">Chat with ${escapeHtml(user?.nickname || "User")}</h3><div class="chat-status">${canChat ? "Online now" : "Offline. Chat is available only while the user is online."}</div>${isTyping && canChat ? `<div class="chat-typing">Typing...</div>` : ""}</div></div><div class="chat-messages" id="chatMessages">${messages.length ? messages.map(renderChatMessage).join("") : `<div class="empty">No messages yet.</div>`}</div>${inputArea}</div>`;
+  chat.innerHTML = `<div class="chat-room"><div class="chat-header"><div><h3 class="chat-title">Chat with ${escapeHtml(user?.nickname || "User")}</h3><div class="chat-status">${canChat ? "Online now" : "Offline. Chat is available only while the user is online."}</div>${isTyping && canChat ? `<div class="chat-typing">${escapeHtml(typingLabel)}</div>` : ""}</div></div><div class="chat-messages" id="chatMessages">${messages.length ? messages.map(renderChatMessage).join("") : `<div class="empty">No messages yet.</div>`}</div>${inputArea}</div>`;
   attachHistoryScroll();
 }
 
